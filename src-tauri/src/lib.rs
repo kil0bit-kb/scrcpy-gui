@@ -1,4 +1,11 @@
 mod commands;
+// Windows-only: drag the borderless scrcpy window with the mouse
+// (Ctrl+Alt+Shift+W).
+#[cfg(target_os = "windows")]
+mod grab;
+// Cross-platform global OS shortcuts (e.g. Ctrl+Alt+Shift+C to recentre the
+// active mirror window), shared with grab.rs's Windows-only drag toggle.
+mod shortcuts;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::Manager;
@@ -7,8 +14,79 @@ use tokio::process::Child;
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 
+#[cfg(desktop)]
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+
+#[cfg(desktop)]
+const TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/icon.png");
+
 pub struct ScrcpyState {
     pub processes: Mutex<HashMap<String, Child>>,
+    pub active_device: Mutex<Option<String>>,
+    /// A raw window position captured by `stop_scrcpy` right before it kills
+    /// the process (the window is still exactly where the user left it at
+    /// that instant), handed off to the run_scrcpy monitor loop so it can
+    /// apply its already-learned decoration offset instead of persisting its
+    /// own periodic sample, which can be a few seconds stale. See
+    /// `resolve_window_pos_to_persist` in commands.rs.
+    pub final_capture_hint: Mutex<HashMap<String, (i32, i32)>>,
+}
+
+#[cfg(desktop)]
+fn restore_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(desktop)]
+fn hide_main_window_to_tray(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_skip_taskbar(true);
+        let _ = window.hide();
+    }
+}
+
+#[cfg(desktop)]
+fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
+    let open_item = MenuItem::with_id(app, "tray-open", "Open / Restore", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray-exit", "Exit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+    let _tray = TrayIconBuilder::new()
+        .icon(Image::from_bytes(TRAY_ICON_BYTES)?)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+            | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => restore_main_window(tray.app_handle()),
+            _ => {}
+        })
+        .build(app)?;
+
+    app.on_menu_event(|app, event| {
+        if event.id() == "tray-open" {
+            restore_main_window(app);
+        } else if event.id() == "tray-exit" {
+            app.exit(0);
+        }
+    });
+
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -55,13 +133,48 @@ pub fn run() {
         }
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                hide_main_window_to_tray(window.app_handle());
+            }
+        })
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        // The global-shortcut plugin must be registered on the builder (its
+        // setup wires the OS hotkey manager on the main thread). Individual
+        // shortcuts are registered below in setup.
+        .plugin(shortcuts::plugin());
+
+    builder
         .setup(|app| {
             app.manage(ScrcpyState {
                 processes: Mutex::new(HashMap::new()),
+                active_device: Mutex::new(None),
+                final_capture_hint: Mutex::new(HashMap::new()),
             });
+
+            #[cfg(desktop)]
+            {
+                setup_tray(app)?;
+            }
+
+            // Ctrl+Alt+Shift+C (recentre the active mirror window) on every
+            // platform, plus Ctrl+Alt+Shift+W (drag the borderless window) on
+            // Windows. Non-fatal if a shortcut fails to register.
+            if let Err(e) = shortcuts::register(app.handle()) {
+                eprintln!("[shortcuts] failed to register global shortcuts: {e}");
+            }
+
+            // Windows-only: start the drag-follow thread backing Ctrl+Alt+Shift+W.
+            #[cfg(target_os = "windows")]
+            grab::register(app.handle());
+
+            // Show splashscreen instantly
+            if let Some(splash_window) = app.get_webview_window("splashscreen") {
+                splash_window.show().unwrap();
+            }
 
             Ok(())
         })
@@ -78,6 +191,8 @@ pub fn run() {
             commands::kill_adb,
             commands::run_scrcpy,
             commands::stop_scrcpy,
+            commands::recenter_scrcpy_window,
+            commands::set_active_device,
             commands::download_scrcpy,
             commands::list_scrcpy_options,
             commands::get_render_drivers,
