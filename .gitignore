@@ -141,3 +141,5 @@ cookies_*.json
 
 # Additional protection for previously ignored paths.
 .env.*
+graphify-out/
+.graphifyignore
