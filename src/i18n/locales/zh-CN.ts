@@ -9,7 +9,8 @@ export const zhCN: Translations = {
     'zh-TW': '繁體中文',
     ru: 'Русский',
     id: 'Bahasa Indonesia',
-    ar: 'العربية'
+    ar: 'العربية',
+    es: 'Español'
 },
     common: {
         ok: '确定',
@@ -157,6 +158,7 @@ export const zhCN: Translations = {
         ratioLockTitle: '锁定画面比例',
         width: '宽',
         height: '高',
+        doubleClickToEdit: '双击以输入数值',
         uiScaling: 'UI 缩放 (DPI)',
         uiScalingTooltip: 'DPI 越低界面越大，DPI 越高界面越小。',
         quickPresets: '快速预设',
@@ -179,7 +181,10 @@ export const zhCN: Translations = {
         backgroundColor: '背景颜色',
         backgroundColorTooltip: '窗口背景/外边区域的十六进制颜色（如 #1a1a1a）。留空则使用默认深灰色。（scrcpy v4+）',
         backgroundColorNone: '默认',
-        badgeNew: '新'
+        badgeNew: '新',
+        // v4.1 features
+        ignoreEncoderConstraints: '忽略编码器限制',
+        ignoreEncoderConstraintsTooltip: '完全跳过视频编码器尺寸限制。如果 scrcpy 因设备报告错误的编码器限制而无法启动或出现分辨率问题，请使用此选项（scrcpy v4.1+）。'
     },
     sessionBehavior: {
         title: '行为设置',

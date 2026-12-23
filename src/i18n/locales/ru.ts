@@ -10,7 +10,8 @@ export const ru: Translations = {
     'zh-TW': 'Chinois traditionnel',
     ru: 'Русский',
     id: 'Bahasa Indonesia',
-    ar: 'العربية'
+    ar: 'العربية',
+    es: 'Español'
 },
 
   common: {
@@ -162,6 +163,7 @@ export const ru: Translations = {
     ratioLockTitle: 'Зафиксировать соотношение сторон',
     width: 'Ширина',
     height: 'Высота',
+    doubleClickToEdit: 'Дважды щёлкните, чтобы ввести значение',
     uiScaling: 'Масштаб интерфейса (DPI)',
     uiScalingTooltip: 'Ниже DPI = вид как на десктопе/планшете (крупнее интерфейс).\nВыше DPI = вид как на телефоне (меньше и плотнее интерфейс).',
     quickPresets: 'Быстрые пресеты',
@@ -184,7 +186,10 @@ export const ru: Translations = {
     backgroundColor: 'Цвет фона',
     backgroundColorTooltip: 'HEX-цвет фона/полос окна (ex. #1a1a1a). Оставьте пустым для тёмно-серого по умолчанию. (scrcpy v4+)',
     backgroundColorNone: 'По умолчанию',
-    badgeNew: 'НОВОЕ'
+    badgeNew: 'НОВОЕ',
+    // v4.1 features
+    ignoreEncoderConstraints: 'Игнорировать ограничения энкодера',
+    ignoreEncoderConstraintsTooltip: 'Полностью пропустить ограничения размера видеоэнкодера. Используйте, если scrcpy не запускается или возникают проблемы с разрешением из-за некорректных данных об ограничениях, сообщаемых устройством (scrcpy v4.1+).',
   },
 
   sessionBehavior: {

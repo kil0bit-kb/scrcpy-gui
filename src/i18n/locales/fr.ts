@@ -9,7 +9,8 @@ export const fr: Translations = {
     'zh-TW': 'Chinois traditionnel',
     ru: 'Русский',
     id: 'Bahasa Indonesia',
-    ar: 'العربية'
+    ar: 'العربية',
+    es: 'Español'
 },
     common: {
         ok: 'OK',
@@ -157,6 +158,7 @@ export const fr: Translations = {
         ratioLockTitle: 'Verrouiller le Format',
         width: 'Largeur',
         height: 'Hauteur',
+        doubleClickToEdit: 'Double-cliquez pour saisir une valeur',
         uiScaling: 'Échelle UI (DPI)',
         uiScalingTooltip: 'DPI plus bas = ambiance Bureau/Tablette (UI plus grande). DPI plus élevé = ambiance Téléphone (UI plus petite, dense).',
         quickPresets: 'Préréglages Rapides',
@@ -179,7 +181,10 @@ export const fr: Translations = {
         backgroundColor: 'Couleur Fond',
         backgroundColorTooltip: 'Couleur hex pour le fond/letterbox de la fenêtre (ex. #1a1a1a). Laisser vide pour gris foncé par défaut. (scrcpy v4+)',
         backgroundColorNone: 'Défaut',
-        badgeNew: 'NOUVEAU'
+        badgeNew: 'NOUVEAU',
+        // v4.1 features
+        ignoreEncoderConstraints: 'Ignore Encoder Constraints',
+        ignoreEncoderConstraintsTooltip: 'Skip video encoder size constraints entirely. Use this if scrcpy fails to start or has resolution issues due to the device reporting incorrect encoder limits (scrcpy v4.1+).',
     },
     sessionBehavior: {
         title: 'Comportement de la Session',

@@ -19,7 +19,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Lint Frontend
         run: npm run lint
@@ -43,7 +43,11 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev
 
       - name: Lint Backend (Rust)
-        run: cargo clippy
+        run: cargo clippy --all-targets
+        working-directory: src-tauri
+
+      - name: Test Backend (Rust)
+        run: cargo test
         working-directory: src-tauri
 
   build-check:
@@ -60,7 +64,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
