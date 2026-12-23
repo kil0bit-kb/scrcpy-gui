@@ -14,6 +14,19 @@ export interface RenderDriverSupport {
     supportedDrivers: RenderDriverOption[];
 }
 
+export interface HwdecOption {
+    id: string;
+    label: string;
+}
+
+export interface ScrcpyCapabilities {
+    hostOs: string;
+    supportsHwdec: boolean;
+    supportedHwdec: HwdecOption[];
+    supportsVdName: boolean;
+    supportsVdDesktopMode: boolean;
+}
+
 export interface MdnsDevice {
     name: string;
     service: string;
@@ -77,6 +90,13 @@ export interface ScrcpyConfig {
     /** Ignore video encoder size constraints (--ignore-video-encoder-constraints).
      *  Useful for devices that report incorrect encoder limits (scrcpy v4.1+). */
     ignoreVideoEncoderConstraints?: boolean;
+    // v5.x features
+    /** Hardware video decoding mode (--hwdec=<mode>, scrcpy v5.0+). */
+    hwdec?: string;
+    /** Custom virtual display name (--vd-name=<name>, scrcpy v5.1+). */
+    vdName?: string;
+    /** Opt-in desktop mode for virtual displays (--vd-desktop-mode, scrcpy v5.2+). */
+    vdDesktopMode?: boolean;
     /** Screen position (pixels) to restore via --window-x / --window-y for
      *  this launch. Resolved per-device from windowPositions right before
      *  invoking run_scrcpy; never set directly by the UI. */
@@ -117,6 +137,13 @@ export function useScrcpy() {
         supportsRenderDriver: false,
         supportedDrivers: []
     });
+    const [scrcpyCapabilities, setScrcpyCapabilities] = useState<ScrcpyCapabilities>({
+        hostOs: 'unknown',
+        supportsHwdec: false,
+        supportedHwdec: [],
+        supportsVdName: false,
+        supportsVdDesktopMode: false
+    });
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
     const [mdnsDevices, setMdnsDevices] = useState<MdnsDevice[]>([]);
@@ -156,6 +183,10 @@ export function useScrcpy() {
         rememberWindowPosition: true,
         // v4.1 features
         ignoreVideoEncoderConstraints: false,
+        // v5.x features
+        hwdec: undefined,
+        vdName: '',
+        vdDesktopMode: false,
     });
     const [windowPositions, setWindowPositions] = useState<WindowPositions>({});
     const prevDevicesRef = useRef<string[]>([]);
@@ -664,11 +695,37 @@ export function useScrcpy() {
                         supportedDrivers: []
                     });
                 }
+
+                try {
+                    const capsRes: any = await invoke('get_scrcpy_capabilities', { customPath: pathToCheck });
+                    setScrcpyCapabilities({
+                        hostOs: capsRes?.hostOs || 'unknown',
+                        supportsHwdec: !!capsRes?.supportsHwdec,
+                        supportedHwdec: Array.isArray(capsRes?.supportedHwdec) ? capsRes.supportedHwdec : [],
+                        supportsVdName: !!capsRes?.supportsVdName,
+                        supportsVdDesktopMode: !!capsRes?.supportsVdDesktopMode
+                    });
+                } catch {
+                    setScrcpyCapabilities({
+                        hostOs: 'unknown',
+                        supportsHwdec: false,
+                        supportedHwdec: [],
+                        supportsVdName: false,
+                        supportsVdDesktopMode: false
+                    });
+                }
             } else {
                 setRenderDriverSupport({
                     hostOs: 'unknown',
                     supportsRenderDriver: false,
                     supportedDrivers: []
+                });
+                setScrcpyCapabilities({
+                    hostOs: 'unknown',
+                    supportsHwdec: false,
+                    supportedHwdec: [],
+                    supportsVdName: false,
+                    supportsVdDesktopMode: false
                 });
             }
 
@@ -882,6 +939,7 @@ export function useScrcpy() {
         defaultRecordPath,
         detectedCameras,
         renderDriverSupport,
+        scrcpyCapabilities,
         isRefreshing,
         mdnsDevices,
         config,

@@ -699,6 +699,126 @@ fn detect_render_drivers_from_help(help_output: &str) -> Vec<String> {
         .collect()
 }
 
+fn hwdec_label(hwdec: &str) -> &'static str {
+    match hwdec {
+        "disabled" => "Software (Disabled)",
+        "vaapi" => "VA-API",
+        "d3d11va" => "D3D11VA",
+        "videotoolbox" => "VideoToolbox",
+        _ => "Custom",
+    }
+}
+
+fn is_hwdec_allowed_on_os(hwdec: &str, host_os: &str) -> bool {
+    match hwdec {
+        "disabled" => true,
+        "vaapi" => host_os == "linux",
+        "d3d11va" => host_os == "windows",
+        "videotoolbox" => host_os == "macos",
+        _ => false,
+    }
+}
+
+fn detect_hwdec_from_help(help_output: &str) -> Vec<String> {
+    let known = ["disabled", "vaapi", "d3d11va", "videotoolbox"];
+    let lower = help_output.to_lowercase();
+    let context = if let Some(start) = lower.find("--hwdec") {
+        let end = (start + 1200).min(lower.len());
+        lower[start..end].to_string()
+    } else {
+        String::new()
+    };
+
+    known
+        .iter()
+        .filter(|opt| context.contains(**opt))
+        .map(|opt| (*opt).to_string())
+        .collect()
+}
+
+fn parse_scrcpy_capabilities_from_help(help_output: &str, host_os: &str) -> serde_json::Value {
+    let lower = help_output.to_lowercase();
+    let supports_hwdec = lower.contains("--hwdec");
+    let supported_hwdec: Vec<serde_json::Value> = if supports_hwdec {
+        detect_hwdec_from_help(help_output)
+            .into_iter()
+            .filter(|opt| is_hwdec_allowed_on_os(opt, host_os))
+            .map(|opt| {
+                json!({
+                    "id": opt,
+                    "label": hwdec_label(&opt)
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    json!({
+        "hostOs": host_os,
+        "supportsHwdec": supports_hwdec,
+        "supportedHwdec": supported_hwdec,
+        "supportsVdName": lower.contains("--vd-name"),
+        "supportsVdDesktopMode": lower.contains("--vd-desktop-mode"),
+    })
+}
+
+fn resolve_scrcpy_asset_target(
+    os: &str,
+    arch: &str,
+) -> Result<(&'static str, &'static str, &'static str), String> {
+    match os {
+        "windows" => {
+            let tag = match arch {
+                "x86_64" => "win64",
+                "aarch64" => "winarm64",
+                _ => "win32",
+            };
+            Ok((tag, tag, ".zip"))
+        }
+        "linux" => Ok(("linux", "linux-x86_64", ".tar.gz")),
+        "macos" => {
+            let tag = if arch == "aarch64" {
+                "macos-aarch64"
+            } else {
+                "macos-x86_64"
+            };
+            Ok(("macos", tag, ".tar.gz"))
+        }
+        _ => Err("Unsupported OS for auto-download".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn get_scrcpy_capabilities(custom_path: Option<String>) -> serde_json::Value {
+    let exe_path = get_binary_path("scrcpy", custom_path);
+    let host_os = detect_host_os();
+
+    let output = create_command(&exe_path).arg("--help").output().await;
+
+    match output {
+        Ok(o) => {
+            let out_text = String::from_utf8_lossy(&o.stdout);
+            let err_text = String::from_utf8_lossy(&o.stderr);
+            let combined = format!("{}{}", out_text, err_text);
+            let mut caps = parse_scrcpy_capabilities_from_help(&combined, host_os);
+            if let Some(obj) = caps.as_object_mut() {
+                obj.insert("success".to_string(), json!(o.status.success()));
+            }
+            caps
+        }
+        Err(e) => json!({
+            "success": false,
+            "hostOs": host_os,
+            "supportsHwdec": false,
+            "supportedHwdec": [],
+            "supportsVdName": false,
+            "supportsVdDesktopMode": false,
+            "message": e.to_string()
+        }),
+    }
+}
+
 #[tauri::command]
 pub async fn get_render_drivers(custom_path: Option<String>) -> serde_json::Value {
     let exe_path = get_binary_path("scrcpy", custom_path);
@@ -809,6 +929,15 @@ pub struct ScrcpyConfig {
     /// Useful when the device reports incorrect encoder limits that prevent
     /// scrcpy from starting.
     ignore_video_encoder_constraints: Option<bool>,
+    // v5.x features
+    /// Hardware video decoding mode (--hwdec=<mode>, scrcpy v5.0+).
+    /// None or "auto" defers to scrcpy's default (hardware decoding with
+    /// automatic fallback to software).
+    hwdec: Option<String>,
+    /// Custom virtual display name (--vd-name=<name>, scrcpy v5.1+).
+    vd_name: Option<String>,
+    /// Opt-in desktop mode for virtual displays (--vd-desktop-mode, scrcpy v5.2+).
+    vd_desktop_mode: Option<bool>,
 }
 
 fn resolve_audio_codec_flag<'a>(config: &'a ScrcpyConfig, audio_codec_override: Option<&'a str>) -> Option<&'a str> {
@@ -1202,6 +1331,14 @@ fn build_scrcpy_args(config: &ScrcpyConfig, video_dir_fallback: Option<String>, 
             }
         }
 
+        // v5.0: hardware video decoding mode
+        if let Some(hwdec) = &config.hwdec {
+            let selected_hwdec = hwdec.trim();
+            if !selected_hwdec.is_empty() && selected_hwdec != "auto" {
+                args.push(format!("--hwdec={}", selected_hwdec));
+            }
+        }
+
         if let Some(bitrate) = config.bitrate {
             args.push("--video-bit-rate".to_string());
             args.push(format!("{}M", bitrate));
@@ -1292,6 +1429,17 @@ fn build_scrcpy_args(config: &ScrcpyConfig, video_dir_fallback: Option<String>, 
              args.push("--video-buffer=100".to_string());
              // v4: flex display (resize virtual display with window)
              if let Some(true) = config.flex_display { args.push("--flex-display".to_string()); }
+             // v5.1: custom virtual display name
+             if let Some(ref vd_name) = config.vd_name {
+                 let trimmed = vd_name.trim();
+                 if !trimmed.is_empty() {
+                     args.push(format!("--vd-name={}", trimmed));
+                 }
+             }
+             // v5.2: opt-in desktop mode for virtual displays
+             if let Some(true) = config.vd_desktop_mode {
+                 args.push("--vd-desktop-mode".to_string());
+             }
         }
         
         if let Some(fps) = config.fps {
@@ -1726,6 +1874,10 @@ mod tests {
             vsync: None,
             window_x: None,
             window_y: None,
+            ignore_video_encoder_constraints: None,
+            hwdec: None,
+            vd_name: None,
+            vd_desktop_mode: None,
         }
     }
 
@@ -2052,6 +2204,134 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn test_resolve_scrcpy_asset_target_windows_arm64() {
+        assert_eq!(
+            resolve_scrcpy_asset_target("windows", "aarch64").unwrap(),
+            ("winarm64", "winarm64", ".zip")
+        );
+        assert_eq!(
+            resolve_scrcpy_asset_target("windows", "x86_64").unwrap(),
+            ("win64", "win64", ".zip")
+        );
+        assert_eq!(
+            resolve_scrcpy_asset_target("windows", "x86").unwrap(),
+            ("win32", "win32", ".zip")
+        );
+    }
+
+    #[test]
+    fn test_resolve_scrcpy_asset_target_linux_and_macos() {
+        assert_eq!(
+            resolve_scrcpy_asset_target("linux", "x86_64").unwrap(),
+            ("linux", "linux-x86_64", ".tar.gz")
+        );
+        assert_eq!(
+            resolve_scrcpy_asset_target("macos", "aarch64").unwrap(),
+            ("macos", "macos-aarch64", ".tar.gz")
+        );
+        assert_eq!(
+            resolve_scrcpy_asset_target("macos", "x86_64").unwrap(),
+            ("macos", "macos-x86_64", ".tar.gz")
+        );
+        assert!(resolve_scrcpy_asset_target("freebsd", "x86_64").is_err());
+    }
+
+    #[test]
+    fn test_build_scrcpy_args_hwdec() {
+        let mut config = base_config("mirror");
+        config.hwdec = Some("auto".to_string());
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(!args.iter().any(|a| a.starts_with("--hwdec")));
+
+        config.hwdec = Some("vaapi".to_string());
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(args.contains(&"--hwdec=vaapi".to_string()));
+
+        config.hwdec = Some("disabled".to_string());
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(args.contains(&"--hwdec=disabled".to_string()));
+    }
+
+    #[test]
+    fn test_build_scrcpy_args_ignore_video_encoder_constraints() {
+        let mut config = base_config("mirror");
+        config.ignore_video_encoder_constraints = Some(true);
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(args.contains(&"--ignore-video-encoder-constraints".to_string()));
+    }
+
+    #[test]
+    fn test_build_scrcpy_args_desktop_v5_options() {
+        let mut config = base_config("desktop");
+        config.vd_name = Some("  MyDesk  ".to_string());
+        config.vd_desktop_mode = Some(true);
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(args.contains(&"--vd-name=MyDesk".to_string()));
+        assert!(args.contains(&"--vd-desktop-mode".to_string()));
+
+        // Empty name and disabled toggle emit neither flag
+        config.vd_name = Some("   ".to_string());
+        config.vd_desktop_mode = Some(false);
+        let args = build_scrcpy_args(&config, None, None);
+        assert!(!args.iter().any(|a| a.starts_with("--vd-name")));
+        assert!(!args.contains(&"--vd-desktop-mode".to_string()));
+
+        // Mirror mode ignores desktop-only flags
+        let mut mirror = base_config("mirror");
+        mirror.vd_name = Some("ShouldNotAppear".to_string());
+        mirror.vd_desktop_mode = Some(true);
+        let args = build_scrcpy_args(&mirror, None, None);
+        assert!(!args.iter().any(|a| a.starts_with("--vd-name")));
+        assert!(!args.contains(&"--vd-desktop-mode".to_string()));
+    }
+
+    #[test]
+    fn test_parse_scrcpy_capabilities_from_help() {
+        let help_v52 = "\
+    --hwdec=mode
+        Possible values: auto, disabled, vaapi, d3d11va, videotoolbox.
+    --vd-name=name
+        Set the name of the virtual display.
+    --vd-desktop-mode
+        Enable desktop mode on virtual display.
+";
+        let linux_caps = parse_scrcpy_capabilities_from_help(help_v52, "linux");
+        assert_eq!(linux_caps["supportsHwdec"], true);
+        assert_eq!(linux_caps["supportsVdName"], true);
+        assert_eq!(linux_caps["supportsVdDesktopMode"], true);
+        let linux_ids: Vec<&str> = linux_caps["supportedHwdec"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(linux_ids, vec!["disabled", "vaapi"]);
+
+        let win_caps = parse_scrcpy_capabilities_from_help(help_v52, "windows");
+        let win_ids: Vec<&str> = win_caps["supportedHwdec"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(win_ids, vec!["disabled", "d3d11va"]);
+
+        let mac_caps = parse_scrcpy_capabilities_from_help(help_v52, "macos");
+        let mac_ids: Vec<&str> = mac_caps["supportedHwdec"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(mac_ids, vec!["disabled", "videotoolbox"]);
+
+        let old_caps = parse_scrcpy_capabilities_from_help("    --render-driver=name", "linux");
+        assert_eq!(old_caps["supportsHwdec"], false);
+        assert_eq!(old_caps["supportsVdName"], false);
+        assert_eq!(old_caps["supportsVdDesktopMode"], false);
+    }
 }
 
 #[tauri::command]
@@ -2101,17 +2381,8 @@ pub async fn stop_scrcpy(state: State<'_, ScrcpyState>, device: String) -> Resul
 pub async fn download_scrcpy(window: Window) -> Result<(), String> {
     use std::io::Write;
     
-    let (os_tag, arch_tag, extension) = if cfg!(target_os = "windows") {
-        let arch = if cfg!(target_arch = "x86_64") { "win64" } else { "win32" };
-        (arch, arch, ".zip")
-    } else if cfg!(target_os = "linux") {
-        ("linux", "linux-x86_64", ".tar.gz")
-    } else if cfg!(target_os = "macos") {
-        let arch = if cfg!(target_arch = "aarch64") { "macos-aarch64" } else { "macos-x86_64" };
-        ("macos", arch, ".tar.gz")
-    } else {
-        return Err("Unsupported OS for auto-download".to_string());
-    };
+    let (os_tag, arch_tag, extension) =
+        resolve_scrcpy_asset_target(std::env::consts::OS, std::env::consts::ARCH)?;
 
     window.emit("scrcpy-log", format!("[SYSTEM] Detecting platform: {} ({})", os_tag, arch_tag)).unwrap();
     window.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": format!("Fetching latest {} release...", arch_tag) })).unwrap();

@@ -128,6 +128,7 @@ pub fn run() {
             commands::download_scrcpy,
             commands::list_scrcpy_options,
             commands::get_render_drivers,
+            commands::get_scrcpy_capabilities,
             commands::get_videos_dir,
             commands::save_report,
             commands::get_scrcpy_bin_dir,

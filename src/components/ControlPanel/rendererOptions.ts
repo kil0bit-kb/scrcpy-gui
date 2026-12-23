@@ -1,4 +1,4 @@
-import { RenderDriverSupport } from '../../hooks/useScrcpy';
+import { RenderDriverSupport, ScrcpyCapabilities } from '../../hooks/useScrcpy';
 
 export interface RendererOption {
     value: string;
@@ -19,5 +19,22 @@ export function buildRendererOptions(
 }
 
 export function mapRendererSelection(value: string): string | undefined {
+    return value === 'auto' ? undefined : value;
+}
+
+export function buildHwdecOptions(
+    capabilities: ScrcpyCapabilities,
+    autoLabel: string = 'Auto'
+): RendererOption[] {
+    return [
+        { value: 'auto', label: autoLabel },
+        ...capabilities.supportedHwdec.map((opt) => ({
+            value: opt.id,
+            label: opt.label
+        }))
+    ];
+}
+
+export function mapHwdecSelection(value: string): string | undefined {
     return value === 'auto' ? undefined : value;
 }
