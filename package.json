@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "posttauri": "node scripts/collect-release.mjs",
     "test": "vitest run",
     "lint": "tsc --noEmit",
     "format": "prettier --write .",
