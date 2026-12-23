@@ -48,14 +48,27 @@ jobs:
 
       - name: Update Cargo.toml
         run: |
-          # Use sed to update version in Cargo.toml [package] section
-          sed -i "s/^version = \".*\"/version = \"${{ env.NEW_VERSION }}\"/" src-tauri/Cargo.toml
+          awk -v v="${{ env.NEW_VERSION }}" '
+            /^\[package\]$/ { in_pkg=1 }
+            /^\[/ && $0 != "[package]" { in_pkg=0 }
+            in_pkg && /^version = "/ { sub(/^version = "[^"]*"/, "version = \"" v "\""); in_pkg=0 }
+            { print }
+          ' src-tauri/Cargo.toml > src-tauri/Cargo.toml.tmp && mv src-tauri/Cargo.toml.tmp src-tauri/Cargo.toml
+
+      - name: Update Cargo.lock
+        run: |
+          awk -v v="${{ env.NEW_VERSION }}" '
+            /^\[\[package\]\]$/ { in_target=0 }
+            /^name = "scrcpy-gui-v3"$/ { in_target=1 }
+            in_target && /^version = "/ { sub(/^version = "[^"]*"/, "version = \"" v "\""); in_target=0 }
+            { print }
+          ' src-tauri/Cargo.lock > src-tauri/Cargo.lock.tmp && mv src-tauri/Cargo.lock.tmp src-tauri/Cargo.lock
 
       - name: Create Pull Request
         id: cpr
         uses: peter-evans/create-pull-request@v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_TOKEN }}
           commit-message: "chore: bump version to v${{ env.NEW_VERSION }}"
           committer: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
           author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
@@ -64,7 +77,7 @@ jobs:
           body: |
             Bumping version to v${{ env.NEW_VERSION }}
             - Bump type: ${{ github.event.inputs.bump_type }}
-            - Updated: `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`
+            - Updated: `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`
           labels: |
             version-bump
             automated-pr
