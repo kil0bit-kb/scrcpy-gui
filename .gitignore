@@ -143,3 +143,4 @@ cookies_*.json
 .env.*
 graphify-out/
 .graphifyignore
+/release/
