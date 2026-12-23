@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import Sidebar from "./components/Sidebar";
@@ -23,6 +23,7 @@ function App() {
     activeDevice,
     setActiveDevice,
     refreshDevices,
+    refreshDevicesUntilSettled,
     runScrcpy,
     stopScrcpy,
     downloadScrcpy,
@@ -35,14 +36,13 @@ function App() {
     connectDevice,
     listScrcpyOptions,
     runTerminalCommand,
-    isAutoConnect,
-    toggleAutoConnect,
     runningDevices,
     isRefreshing,
     sessionRunning,
     clearLogs,
     detectedCameras,
     renderDriverSupport,
+    mdnsDevices,
     config,
     setConfig,
     theme,
@@ -78,6 +78,7 @@ function App() {
   const [appVersion, setAppVersion] = useState("3.3.0");
   const [lastCheckedPath, setLastCheckedPath] = useState<string | undefined>(undefined);
   const [hasCheckedUpdate, setHasCheckedUpdate] = useState(false);
+  const trayHiddenRef = useRef(false);
 
   const showAlert = (
     title: string,
@@ -119,9 +120,12 @@ function App() {
   }, []);
 
   useEffect(() => {
-    // Initial check (once on mount) - Silent to avoid log clatter
+    // Initial check (once on mount) - Silent to avoid log clatter. adb's own
+    // reconnect of an already-paired device can lag a beat behind the app
+    // opening, so keep checking briefly instead of a single refresh that
+    // might land before adb has caught up.
     checkScrcpy(config.scrcpyPath);
-    refreshDevices(config.scrcpyPath, true);
+    refreshDevicesUntilSettled(config.scrcpyPath);
   }, []);
 
   useEffect(() => {
@@ -182,17 +186,74 @@ function App() {
   }, [activeDevice]);
 
   useEffect(() => {
+    const appWindow = getCurrentWindow();
+    let cancelled = false;
+
+    const syncTrayState = async () => {
+      try {
+        const minimized = await appWindow.isMinimized();
+        if (cancelled) {
+          return;
+        }
+
+        if (minimized && !trayHiddenRef.current) {
+          trayHiddenRef.current = true;
+          await appWindow.hide();
+          await appWindow.setSkipTaskbar(true);
+        } else if (!minimized && trayHiddenRef.current) {
+          trayHiddenRef.current = false;
+          await appWindow.setSkipTaskbar(false);
+        }
+      } catch (error) {
+        console.error("Failed to sync tray state:", error);
+      }
+    };
+
+    void syncTrayState();
+
+    const unlistenResized = appWindow.onResized(() => {
+      void syncTrayState();
+    });
+
+    const pollTimer = window.setInterval(() => {
+      void syncTrayState();
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      void unlistenResized.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  useEffect(() => {
+    // Keep the Rust side's notion of "the selected device" in sync, so the
+    // Ctrl+Alt+Shift+C global shortcut (a real OS-level hotkey registered in
+    // shortcuts.rs, not a webview keydown listener) knows which mirror window
+    // to recentre even when no app window has keyboard focus.
+    const device = activeDevice && runningDevices.includes(activeDevice) ? activeDevice : null;
+    (async () => {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('set_active_device', { device });
+    })();
+  }, [activeDevice, runningDevices]);
+
+  useEffect(() => {
     if (activeDevice) {
       setConfig(prev => ({ ...prev, device: activeDevice }));
     }
   }, [activeDevice]);
+
+  const VALID_SHORTCUT_MODIFIERS = ['Alt', 'Ctrl', 'Ctrl+Alt'];
 
   const handleStart = async () => {
     if (!activeDevice) {
       showAlert(t('alerts.noDeviceSelectedTitle'), t('alerts.noDeviceSelectedMessage'), "warning");
       return;
     }
-    await runScrcpy(config);
+    const stored = localStorage.getItem('scrcpy_shortcut_modifier') ?? 'Alt';
+    const shortcutMod = VALID_SHORTCUT_MODIFIERS.includes(stored) ? stored : 'Alt';
+    await runScrcpy({ ...config, shortcutMod });
   };
 
   const handleStop = async () => {
@@ -324,12 +385,11 @@ function App() {
                     onSelectDevice={setActiveDevice}
                     onPair={pairDevice}
                     onConnect={connectDevice}
-                    isAutoConnect={isAutoConnect}
-                    onToggleAuto={toggleAutoConnect}
                     isRefreshing={isRefreshing}
                     onFilePush={handleFileBrowse}
                     historyDevices={historyDevices}
                     clearHistory={clearHistory}
+                    mdnsDevices={mdnsDevices}
                   />
                 </div>
               </div>
