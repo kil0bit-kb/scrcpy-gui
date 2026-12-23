@@ -10,7 +10,8 @@ export const en = {
     'zh-TW': 'Traditional Chinese',
     ru: 'Русский',
     id: 'Bahasa Indonesia',
-    ar: 'Arabic'
+    ar: 'Arabic',
+    es: 'Español'
 },
     common: {
         ok: 'OK',
@@ -158,6 +159,7 @@ export const en = {
         ratioLockTitle: 'Lock Aspect Ratio',
         width: 'Width',
         height: 'Height',
+        doubleClickToEdit: 'Double-click to type a value',
         uiScaling: 'UI Scaling (DPI)',
         uiScalingTooltip: 'Lower DPI = Desktop/Tablet feel (larger UI). Higher DPI = Phone feel (smaller, denser UI).',
         quickPresets: 'Quick Presets',
@@ -180,7 +182,10 @@ export const en = {
         backgroundColor: 'BG Color',
         backgroundColorTooltip: 'Hex color for the window background/letterbox area (e.g. #1a1a1a). Leave blank for default dark gray. (scrcpy v4+)',
         backgroundColorNone: 'Default',
-        badgeNew: 'NEW'
+        badgeNew: 'NEW',
+        // v4.1 features
+        ignoreEncoderConstraints: 'Ignore Encoder Constraints',
+        ignoreEncoderConstraintsTooltip: 'Skip video encoder size constraints entirely. Use this if scrcpy fails to start or has resolution issues due to the device reporting incorrect encoder limits (scrcpy v4.1+).',
     },
     sessionBehavior: {
         title: 'Session Behavior',

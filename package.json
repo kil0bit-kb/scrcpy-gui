@@ -1,7 +1,7 @@
 {
   "name": "scrcpy-gui-v4",
   "private": true,
-  "version": "4.0.1",
+  "version": "4.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
@@ -10,11 +10,13 @@
     "tauri": "tauri",
     "test": "vitest run",
     "lint": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "build:linux": "NO_STRIP=1 APPIMAGE_EXTRACT_AND_RUN=1 LINUXDEPLOY_EXCLUDE_LIBS=libwayland-client.so.0:libwayland-cursor.so.0:libwayland-egl.so.1:libwayland-server.so.0 npm run tauri build"
   },
   "dependencies": {
     "@tailwindcss/postcss": "4.2.4",
-    "@tauri-apps/api": "2.10.1",
+    "@tauri-apps/api": "2.12.4",
     "@tauri-apps/plugin-dialog": "2.7.0",
     "browserslist": "4.28.2",
     "caniuse-lite": "1.0.30001791",
@@ -23,7 +25,7 @@
     "react-dom": "19.2.5"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.10.1",
+    "@tauri-apps/cli": "2.12.4",
     "@testing-library/dom": "10.4.1",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.2",
@@ -35,6 +37,7 @@
     "autoprefixer": "10.5.0",
     "jsdom": "29.1.0",
     "postcss": "8.5.12",
+    "prettier": "^3.9.6",
     "tailwindcss": "4.2.4",
     "typescript": "6.0.3",
     "vite": "8.0.16",
