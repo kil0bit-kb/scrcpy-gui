@@ -71,6 +71,13 @@ fn is_dir_writable(dir: &Path) -> bool {
 /// Base directory download_scrcpy installs into: next to the executable for
 /// portable builds, otherwise the per-user data dir.
 fn install_base_dir() -> Result<PathBuf, String> {
+    // get_binary_path prefers the per-user copy, so an update must land there if it exists.
+    let scrcpy = format!("scrcpy{}", std::env::consts::EXE_SUFFIX);
+    if user_bin_dir().is_some_and(|d| d.join(scrcpy).is_file()) {
+        if let Some(dir) = USER_DATA_DIR.get() {
+            return Ok(dir.clone());
+        }
+    }
     if let Some(dir) = exe_dir() {
         if is_dir_writable(&dir) {
             return Ok(dir);
@@ -181,7 +188,65 @@ fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result
     Ok(())
 }
 
+/// Replaces the contents of `target` with those of `new_dir`. Old files are renamed
+/// aside instead of deleted: Windows refuses to delete or overwrite a running
+/// adb.exe, but lets it be renamed.
+fn replace_dir_contents(new_dir: &Path, target: &Path) -> std::io::Result<()> {
+    use std::fs;
+    fs::create_dir_all(target)?;
 
+    let mut prefix = target.file_name().unwrap_or_default().to_os_string();
+    prefix.push(".old-");
+    let prefix = prefix.to_string_lossy().into_owned();
+    if let Some(parent) = target.parent() {
+        for entry in fs::read_dir(parent)?.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = fs::remove_dir_all(entry.path()); // files still in use stay
+            }
+        }
+    }
+
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let backup = target.with_file_name(format!("{}{}", prefix, millis));
+    fs::create_dir(&backup)?;
+
+    let mut moved = Vec::new();
+    let mut placed = Vec::new();
+    let result = (|| -> std::io::Result<()> {
+        // Collected first: renaming entries out while iterating could skip some.
+        for entry in fs::read_dir(target)?.collect::<std::io::Result<Vec<_>>>()? {
+            fs::rename(entry.path(), backup.join(entry.file_name()))?;
+            moved.push(entry.file_name());
+        }
+        for entry in fs::read_dir(new_dir)?.collect::<std::io::Result<Vec<_>>>()? {
+            let dest = target.join(entry.file_name());
+            placed.push(dest.clone());
+            if fs::rename(entry.path(), &dest).is_err() {
+                if entry.file_type()?.is_dir() {
+                    copy_dir_all(entry.path(), &dest)?;
+                } else {
+                    fs::copy(entry.path(), &dest)?;
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    if result.is_err() {
+        for path in placed {
+            let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+        }
+        for name in moved {
+            let _ = fs::rename(backup.join(&name), target.join(&name));
+        }
+        let _ = fs::remove_dir(&backup); // only if everything was restored
+    } else {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    result
+}
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -2098,6 +2163,63 @@ mod tests {
             ]
         );
     }
+
+    /// Fresh temp folder holding `scrcpy-bin` (old install) and `new` (extracted update).
+    fn update_dirs(test: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("scrcpy-gui-{}-{}", test, std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (new_dir, target) = (root.join("new"), root.join("scrcpy-bin"));
+        std::fs::create_dir_all(&new_dir).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("version"), "old").unwrap();
+        std::fs::write(target.join("stale"), "old").unwrap();
+        std::fs::write(new_dir.join("version"), "new").unwrap();
+        (root, new_dir, target)
+    }
+
+    #[test]
+    fn replace_dir_contents_drops_old_files() {
+        let (root, new_dir, target) = update_dirs("replace");
+        replace_dir_contents(&new_dir, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("version")).unwrap(), "new");
+        assert!(!target.join("stale").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn replace_dir_contents_with_running_exe() {
+        let (root, new_dir, target) = update_dirs("running");
+        let system_root = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(Path::new(&system_root).join("System32/cmd.exe"), target.join("adb.exe")).unwrap();
+        std::fs::write(new_dir.join("adb.exe"), "new").unwrap();
+        // Piped stdin keeps cmd waiting for input.
+        let mut child = StdCommand::new(target.join("adb.exe"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let result = replace_dir_contents(&new_dir, &target);
+        let still_running = child.try_wait().unwrap().is_none();
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        result.unwrap();
+        assert!(still_running);
+        assert_eq!(std::fs::read_to_string(target.join("adb.exe")).unwrap(), "new");
+        assert!(!target.join("stale").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replace_dir_contents_rolls_back_on_failure() {
+        let (root, _, target) = update_dirs("rollback");
+        assert!(replace_dir_contents(&root.join("missing"), &target).is_err());
+        assert_eq!(std::fs::read_to_string(target.join("version")).unwrap(), "old");
+        assert!(target.join("stale").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[tauri::command]
@@ -2225,7 +2347,9 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
     
     {
         let mut file = std::fs::File::create(&temp_archive_path).map_err(|e| format!("Failed to create archive file: {}", e))?;
-        let mut download_resp = client.get(&download_url).send().await.map_err(|e| format!("Failed to connect to download URL: {}", e))?;
+        let mut download_resp = client.get(&download_url).send().await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("Failed to connect to download URL: {}", e))?;
         let total_size = download_resp.content_length().unwrap_or(0);
         
         window.emit("scrcpy-log", format!("[SYSTEM] Downloading: {} MB", total_size / 1024 / 1024)).unwrap();
@@ -2249,10 +2373,6 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
     window.emit("scrcpy-log", "[SYSTEM] Download finished. Starting extraction...").unwrap();
     window.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": "Extracting binaries..." })).unwrap();
 
-    if extract_path.exists() {
-        let _ = std::fs::remove_dir_all(&extract_path);
-    }
-    
     let temp_extract_dir = current_dir.join("temp_extract");
     if temp_extract_dir.exists() {
         let _ = std::fs::remove_dir_all(&temp_extract_dir);
@@ -2272,28 +2392,29 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
         archive.unpack(&temp_extract_dir).map_err(|e| format!("Failed to extract tar: {}", e))?;
     }
     
-    // Verify entries and move to scrcpy-bin
-    let mut entries = std::fs::read_dir(&temp_extract_dir).map_err(|e| e.to_string())?;
-    if let Some(entry) = entries.next() {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        
-        if path.is_dir() {
-            // Usually scrcpy archives contain a single root folder
-            let _ = std::fs::rename(&path, &extract_path).or_else(|_| {
-                copy_dir_all(&path, &extract_path)
-            });
-        } else {
-            // If files are in root, rename the whole temp dir
-            let _ = std::fs::rename(&temp_extract_dir, &extract_path).or_else(|_| {
-                copy_dir_all(&temp_extract_dir, &extract_path)
-            });
+    // Verify the extracted files and move them to scrcpy-bin
+    let installed = (|| -> Result<(), String> {
+        let entries = std::fs::read_dir(&temp_extract_dir)
+            .and_then(|r| r.collect::<std::io::Result<Vec<_>>>())
+            .map_err(|e| e.to_string())?;
+        // scrcpy archives usually contain a single root folder
+        let root = match entries.as_slice() {
+            [only] if only.path().is_dir() => only.path(),
+            _ => temp_extract_dir.clone(),
+        };
+        let scrcpy = format!("scrcpy{}", std::env::consts::EXE_SUFFIX);
+        if !root.join(&scrcpy).is_file() {
+            return Err(format!("Downloaded archive does not contain {}", scrcpy));
         }
-    }
+        replace_dir_contents(&root, &extract_path)
+            .map_err(|e| format!("Failed to install into {}: {}", extract_path.display(), e))
+    })();
     
     // Cleanup
     if temp_extract_dir.exists() { let _ = std::fs::remove_dir_all(&temp_extract_dir); }
     if temp_archive_path.exists() { let _ = std::fs::remove_file(&temp_archive_path); }
+
+    installed?;
 
     window.emit("scrcpy-status", json!({ "type": "download-complete", "success": true, "message": extract_path.to_string_lossy() })).unwrap();
     Ok(())
