@@ -9,6 +9,8 @@
   "permissions": [
     "core:default",
     "core:window:default",
+    "core:window:allow-hide",
+    "core:window:allow-set-skip-taskbar",
     "dialog:default",
     "shell:default"
   ]
