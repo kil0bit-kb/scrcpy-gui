@@ -160,6 +160,7 @@ export const es: Translations = {
         height: 'Alto',
         uiScaling: 'Escala de la interfaz (DPI)',
         uiScalingTooltip: 'Menos DPI = aspecto de escritorio/tableta (interfaz más grande). Más DPI = aspecto de teléfono (interfaz más pequeña y densa).',
+        doubleClickToEdit: 'Haz doble clic para editar',
         quickPresets: 'Ajustes rápidos',
         preset1080p: '1080p estándar',
         preset1440p: '1440p alta',
