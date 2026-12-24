@@ -1,7 +1,7 @@
 {
   "name": "scrcpy-gui-v4",
   "private": true,
-  "version": "4.2.1",
+  "version": "4.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite dev",

@@ -142,7 +142,7 @@ export default function Sidebar({
 
     return (
         <>
-        <aside className="lg:col-span-3 space-y-4">
+        <aside className="lg:col-span-3 flex-1 flex flex-col gap-4">
             <div className="card space-y-4">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-zinc-800/50 pb-2 mb-1">
                     <h2 className="text-[11px] font-black uppercase tracking-widest flex items-center gap-2 text-zinc-400">

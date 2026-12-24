@@ -46,7 +46,8 @@ export default function EmulatorPanel({ onOpenScreen, onError }: EmulatorPanelPr
         body = hint(t("emulators.noAvds"));
     } else {
         body = (
-            <ul className="max-h-[232px] overflow-y-auto custom-scrollbar space-y-1.5">
+            // From lg up the list takes the card's leftover height and never makes the row taller.
+            <ul className="max-h-[232px] lg:max-h-none lg:flex-[1_1_0px] lg:min-h-[120px] overflow-y-auto custom-scrollbar space-y-1.5">
                 {overview.avds.map((avd) => {
                     const working = busy[avd.name] ?? (opening === avd.name ? "open" : undefined);
                     const status = [
@@ -132,10 +133,10 @@ export default function EmulatorPanel({ onOpenScreen, onError }: EmulatorPanelPr
     }
 
     return (
-        <div>
+        <div className="flex-1 flex flex-col">
             <section
                 aria-labelledby="emulator-panel-title"
-                className="card space-y-2"
+                className="card flex-1 flex flex-col gap-2 min-h-0"
             >
                 <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/50 pb-2">
                     <h2

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
     Maximize,
     Home,
@@ -13,44 +13,24 @@ import {
     X
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { SHORTCUT_MODIFIERS, ShortcutModifier } from '../hooks/useScrcpy';
 
-const STORAGE_KEY = 'scrcpy_shortcut_modifier';
-const DEFAULT_MODIFIER = 'Alt';
-
-const PRESETS = ['Alt', 'Ctrl', 'Ctrl+Alt'] as const;
-
-type ShortcutModifier = typeof PRESETS[number];
-
-function readStoredModifier(): ShortcutModifier {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (PRESETS.includes(stored as ShortcutModifier)) {
-            return stored as ShortcutModifier;
-        }
-        // Overwrite stale / no-longer-valid value so handleStart never reads it.
-        localStorage.setItem(STORAGE_KEY, DEFAULT_MODIFIER);
-    } catch {
-        // ignore
-    }
-    return DEFAULT_MODIFIER;
-}
+const DEFAULT_MODIFIER: ShortcutModifier = 'Alt';
 
 /** "Ctrl+Shift" → "Ctrl + Shift" for human display */
 function displayModifier(modifier: string): string {
     return modifier.split('+').join(' + ');
 }
 
-export default function ShortcutsPanel() {
+interface ShortcutsPanelProps {
+    modifier: ShortcutModifier;
+    onModifierChange: (modifier: ShortcutModifier) => void;
+}
+
+export default function ShortcutsPanel({ modifier, onModifierChange }: ShortcutsPanelProps) {
     const { t } = useI18n();
-    const [modifier, setModifier] = useState<ShortcutModifier>(DEFAULT_MODIFIER);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [draftModifier, setDraftModifier] = useState<ShortcutModifier>(DEFAULT_MODIFIER);
-
-    useEffect(() => {
-        const stored = readStoredModifier();
-        setModifier(stored);
-        setDraftModifier(stored);
-    }, []);
 
     const openSettings = () => {
         setDraftModifier(modifier);
@@ -58,12 +38,7 @@ export default function ShortcutsPanel() {
     };
 
     const saveSettings = () => {
-        setModifier(draftModifier);
-        try {
-            localStorage.setItem(STORAGE_KEY, draftModifier);
-        } catch {
-            // ignore
-        }
+        onModifierChange(draftModifier);
         setIsSettingsOpen(false);
     };
 
@@ -157,7 +132,7 @@ export default function ShortcutsPanel() {
 
                             {/* Modifier options */}
                             <div className="grid grid-cols-3 gap-2">
-                                {PRESETS.map((item) => (
+                                {SHORTCUT_MODIFIERS.map((item) => (
                                     <button
                                         key={item}
                                         type="button"

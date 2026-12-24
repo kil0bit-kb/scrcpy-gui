@@ -91,6 +91,9 @@ export interface ScrcpyConfig {
  *  unrelated device's window mostly off-screen. */
 type WindowPositions = Record<string, { x: number; y: number }>;
 
+export const SHORTCUT_MODIFIERS = ['Alt', 'Ctrl', 'Ctrl+Alt'] as const;
+export type ShortcutModifier = typeof SHORTCUT_MODIFIERS[number];
+
 export function useScrcpy() {
     const { t } = useI18n();
     const [devices, setDevices] = useState<string[]>([]);
@@ -135,6 +138,14 @@ export function useScrcpy() {
             return (localStorage.getItem('scrcpy_color_mode') as 'light' | 'dark' | 'system') || 'system';
         } catch {
             return 'system';
+        }
+    });
+    const [shortcutModifier, setShortcutModifierState] = useState<ShortcutModifier>(() => {
+        try {
+            const stored = localStorage.getItem('scrcpy_shortcut_modifier') as ShortcutModifier;
+            return SHORTCUT_MODIFIERS.includes(stored) ? stored : 'Alt';
+        } catch {
+            return 'Alt';
         }
     });
     const [config, setConfig] = useState<ScrcpyConfig>({
@@ -276,6 +287,12 @@ export function useScrcpy() {
     const setColorMode = (mode: 'light' | 'dark' | 'system') => {
         setColorModeState(mode);
         localStorage.setItem('scrcpy_color_mode', mode);
+    };
+
+    const setShortcutModifier = (modifier: ShortcutModifier) => {
+        if (!SHORTCUT_MODIFIERS.includes(modifier)) return;
+        setShortcutModifierState(modifier);
+        localStorage.setItem('scrcpy_shortcut_modifier', modifier);
     };
 
     // Clear detected cameras when device changes
@@ -597,6 +614,7 @@ export function useScrcpy() {
             await invoke('run_scrcpy', { config: configWithPos });
         } catch (e: any) {
             setLogs(prev => [...prev.slice(-100), t('logs.failedToStartScrcpy', { error: String(e) })]);
+            return String(e);
         }
     };
 
@@ -605,6 +623,7 @@ export function useScrcpy() {
             await invoke('stop_scrcpy', { device });
         } catch (e) {
             console.error(e);
+            return String(e);
         }
     };
 
@@ -880,6 +899,9 @@ export function useScrcpy() {
         setTheme,
         colorMode,
         setColorMode,
+        shortcutModifier,
+        setShortcutModifier,
+        isInitialized,
         pushFile,
         installApk,
         historyDevices,

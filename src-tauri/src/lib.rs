@@ -2,6 +2,8 @@ mod commands;
 // Tauri-free emulator management, shared with the `scrcpy-emu` CLI.
 pub mod emulator;
 mod emulator_commands;
+// Local MCP server: lets AI agents drive the app over HTTP on 127.0.0.1.
+mod mcp;
 // Windows-only: drag the borderless scrcpy window with the mouse
 // (Ctrl+Alt+Shift+W).
 #[cfg(target_os = "windows")]
@@ -176,6 +178,8 @@ pub fn run() {
                 eprintln!("[shortcuts] failed to register global shortcuts: {e}");
             }
 
+            mcp::init(app.handle());
+
             // Windows-only: start the drag-follow thread backing Ctrl+Alt+Shift+W.
             #[cfg(target_os = "windows")]
             grab::register(app.handle());
@@ -206,6 +210,10 @@ pub fn run() {
             commands::run_terminal_command,
             commands::check_scrcpy_update,
             get_app_version,
+            mcp::mcp_status,
+            mcp::mcp_configure,
+            mcp::mcp_regenerate_token,
+            mcp::mcp_ui_reply,
             emulator_commands::emu_overview,
             emulator_commands::emu_start,
             emulator_commands::emu_stop,

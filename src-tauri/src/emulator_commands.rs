@@ -22,14 +22,22 @@ async fn blocking<T: Send + 'static>(
     app: AppHandle,
     work: impl FnOnce(&Env, Log) -> emulator::Result<T> + Send + 'static,
 ) -> Result<T, String> {
+    blocking_raw(app, work).await?.map_err(error_text)
+}
+
+/// `blocking` keeping the error kind, for the MCP server.
+pub(crate) async fn blocking_raw<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&Env, Log) -> emulator::Result<T> + Send + 'static,
+) -> Result<emulator::Result<T>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let log = |line: &str| {
             let _ = app.emit("scrcpy-log", format!("[EMULATOR] {line}"));
         };
-        work(&Env::discover(None, None), &log).map_err(error_text)
+        work(&Env::discover(None, None), &log)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 fn options(cold: bool) -> runtime::StartOptions {
