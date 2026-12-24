@@ -110,9 +110,14 @@ async function perform(ref: { current: BridgeContext }, action: string, params: 
             const device: string = params.device || app.activeDevice;
             if (!device) throw new Error("no device selected");
             // The Start button is not offered for a running device: a second mirror would be spawned.
-            if (app.runningDevices.includes(device)) throw new Error(`session already running on ${device}`);
+            // A just-stopped session stays listed until its monitor reports it, so give that up to 2 s.
+            for (let i = 0; i < 40 && ref.current.runningDevices.includes(device); i++) {
+                await new Promise((r) => setTimeout(r, 50));
+            }
+            if (ref.current.runningDevices.includes(device)) throw new Error(`session already running on ${device}`);
             const { shortcutModifier, ...rest } = params.overrides ?? {};
-            const error = await app.handleStart(device, {
+            // ref.current, not `app`: the wait may have outlived that render.
+            const error = await ref.current.handleStart(device, {
                 ...configPatch(rest),
                 ...(shortcutModifier && { shortcutMod: shortcutModifier }),
             });

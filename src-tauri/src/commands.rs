@@ -527,7 +527,12 @@ pub async fn adb_shell(device: String, command: String, custom_path: Option<Stri
 
     match output {
         Ok(o) => {
-             json!({ "success": o.status.success(), "output": String::from_utf8_lossy(&o.stdout).to_string() })
+            let mut reply = json!({ "success": o.status.success(), "output": String::from_utf8_lossy(&o.stdout).to_string() });
+            if !o.status.success() {
+                reply["stderr"] = json!(String::from_utf8_lossy(&o.stderr).to_string());
+                reply["code"] = json!(o.status.code());
+            }
+            reply
         },
         Err(e) => json!({ "success": false, "message": e.to_string() })
     }
@@ -2281,6 +2286,27 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[tokio::test]
+    async fn wait_or_kill_forces_a_process_that_ignores_the_polite_stop() {
+        let (program, args): (&str, &[&str]) = if cfg!(target_os = "windows") {
+            ("ping", &["-n", "30", "127.0.0.1"])
+        } else {
+            ("sleep", &["30"])
+        };
+        let mut child = tokio::process::Command::new(program)
+            .args(args)
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        wait_or_kill(&mut child, Duration::from_millis(200)).await.unwrap();
+
+        assert!(child.try_wait().unwrap().is_some());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
     #[test]
     fn replace_dir_contents_rolls_back_on_failure() {
         let (root, _, target) = update_dirs("rollback");
@@ -2289,6 +2315,17 @@ mod tests {
         assert!(target.join("stale").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// Gives an already politely-stopped process `grace` to exit, then forces it.
+/// Returns `Ok` only once the process is gone.
+async fn wait_or_kill(child: &mut tokio::process::Child, grace: Duration) -> std::io::Result<()> {
+    if let Ok(Ok(_)) = tokio::time::timeout(grace, child.wait()).await {
+        return Ok(());
+    }
+    tokio::time::timeout(Duration::from_secs(5), child.kill())
+        .await
+        .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
 }
 
 #[tauri::command]
@@ -2324,11 +2361,14 @@ pub async fn stop_scrcpy(state: State<'_, ScrcpyState>, device: String) -> Resul
                     .arg(pid.to_string())
                     .output();
              }
+        }
 
-            // Give it a moment to finalize, but don't block too long
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        } else {
-            let _ = c.kill().await;
+        // The polite stop lets a recording finalize its file; it can also be ignored.
+        if let Err(e) = wait_or_kill(&mut c, Duration::from_secs(3)).await {
+            let message = format!("Could not stop scrcpy for {}: {}", device, e);
+            // Keep tracking it so it can be stopped again.
+            state.processes.lock().unwrap().entry(device).or_insert(c);
+            return Err(message);
         }
     }
     Ok(())
