@@ -34,6 +34,18 @@ const LogPanel = memo(({ logs, onClear, onAddLog, onRunCommand }: LogPanelProps)
         }
     };
 
+    // Each line keeps the time it arrived. Updates only drop lines from the head and append, so the
+    // longest tail of the old list that starts the new one is what survived.
+    const stamped = useRef<{ logs: string[]; times: string[] }>({ logs: [], times: [] });
+    if (stamped.current.logs !== logs) {
+        const old = stamped.current;
+        let dropped = 0;
+        while (dropped < old.logs.length && !old.logs.slice(dropped).every((line, i) => line === logs[i])) dropped++;
+        const kept = old.times.slice(dropped);
+        const now = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        stamped.current = { logs, times: logs.map((_, i) => kept[i] ?? now) };
+    }
+
     return (
         <div className="force-dark glass rounded-2xl h-[220px] flex-none overflow-hidden font-mono border border-zinc-800 bg-black/60 backdrop-blur-xl flex flex-col shadow-2xl relative">
             {/* Top Bar */}
@@ -102,7 +114,7 @@ const LogPanel = memo(({ logs, onClear, onAddLog, onRunCommand }: LogPanelProps)
                         {logs.map((log, i) => (
                             <div key={i} className="group flex gap-3 text-[11px] leading-relaxed py-0.5 border-l border-zinc-900 hover:border-primary/30 transition-colors pl-3">
                                 <span className="text-zinc-500 font-bold shrink-0 tabular-nums opacity-60 group-hover:opacity-100 transition-opacity">
-                                    {new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                    {stamped.current.times[i]}
                                 </span>
                                 <span className="text-zinc-300 break-all selection:bg-primary/30 selection:text-on-primary">{log}</span>
                             </div>

@@ -35,6 +35,7 @@ ScrcpyGUI v4 is a modern, feature-rich GUI for [scrcpy](https://github.com/Genym
   - **Flex Display**: Drag and resize your virtual desktop window dynamically on the fly!
   - **Background Colors**: Customize scrcpy's border and letterbox color with hex values and a live color swatch.
   - **Keep Active**: Periodic user activity simulator preventing device sleep without changing global settings.
+- **🤖 Android Emulator Manager**: Start, stop, create and back up headless Android emulators from the app and view them through scrcpy, or script them with the [`scrcpy-emu` CLI](docs/emulator-cli.md).
 - **📁 Fluid File Management**:
   - Drag & drop APK installation or file pushing directly to `/sdcard/Download/`.
 - **🖼️ Premium UX**:
