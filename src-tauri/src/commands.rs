@@ -89,7 +89,7 @@ fn install_base_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn get_binary_path(binary_name: &str, custom_folder: Option<String>) -> String {
+pub(crate) fn get_binary_path(binary_name: &str, custom_folder: Option<String>) -> String {
     let exe_ext = std::env::consts::EXE_EXTENSION;
     let binary_filename = if exe_ext.is_empty() {
         binary_name.to_string()
@@ -251,7 +251,7 @@ fn replace_dir_contents(new_dir: &Path, target: &Path) -> std::io::Result<()> {
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-fn create_command<S: AsRef<std::ffi::OsStr>>(program: S) -> TokioCommand {
+pub(crate) fn create_command<S: AsRef<std::ffi::OsStr>>(program: S) -> TokioCommand {
     let cmd = TokioCommand::new(program);
     #[cfg(target_os = "windows")]
     {
@@ -339,7 +339,7 @@ fn extract_device_model(line: &str) -> Option<String> {
     Some(model.replace('_', " "))
 }
 
-fn is_emulator_serial(serial: &str) -> bool {
+pub(crate) fn is_emulator_serial(serial: &str) -> bool {
     serial.strip_prefix("emulator-").is_some_and(|p| p.parse::<u16>().is_ok())
 }
 
@@ -446,11 +446,11 @@ pub async fn get_mdns_devices(custom_path: Option<String>) -> serde_json::Value 
 }
 
 #[tauri::command]
-pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>, silent: Option<bool>) -> Result<serde_json::Value, String> {
+pub async fn adb_connect(app: tauri::AppHandle, ip: String, custom_path: Option<String>, silent: Option<bool>) -> Result<serde_json::Value, String> {
     let silent = silent.unwrap_or(false);
     let adb_path = get_binary_path("adb", custom_path);
     if !silent {
-        let _ = window.emit("scrcpy-log", format!("[SYSTEM] Attempting wireless connection to {}...", ip));
+        let _ = app.emit("scrcpy-log", format!("[SYSTEM] Attempting wireless connection to {}...", ip));
     }
 
     let child = create_command(&adb_path)
@@ -471,8 +471,8 @@ pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>
 
             if !silent {
                 // Log everything to terminal for visibility
-                if !out_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
-                if !err_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
+                if !out_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
+                if !err_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
             }
 
             let success = output.status.success() && !out_text.contains("cannot connect") && !out_text.contains("failed");
@@ -481,7 +481,7 @@ pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => {
             if !silent {
-                let _ = window.emit("scrcpy-log", format!("[SYSTEM] Connection to {} timed out after 5s.", ip));
+                let _ = app.emit("scrcpy-log", format!("[SYSTEM] Connection to {} timed out after 5s.", ip));
             }
             Ok(json!({ "success": false, "message": "connection timed out" }))
         }
@@ -489,9 +489,9 @@ pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>
 }
 
 #[tauri::command]
-pub async fn adb_pair(window: Window, ip: String, code: String, custom_path: Option<String>) -> Result<serde_json::Value, String> {
+pub async fn adb_pair(app: tauri::AppHandle, ip: String, code: String, custom_path: Option<String>) -> Result<serde_json::Value, String> {
     let adb_path = get_binary_path("adb", custom_path);
-    let _ = window.emit("scrcpy-log", format!("[SYSTEM] Pairing with {}...", ip));
+    let _ = app.emit("scrcpy-log", format!("[SYSTEM] Pairing with {}...", ip));
 
     let output = create_command(&adb_path)
         .arg("pair")
@@ -504,8 +504,8 @@ pub async fn adb_pair(window: Window, ip: String, code: String, custom_path: Opt
     let out_text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let err_text = String::from_utf8_lossy(&output.stderr).trim().to_string();
 
-    if !out_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
-    if !err_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
+    if !out_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
+    if !err_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
 
     let success = output.status.success() && (out_text.contains("Successfully paired") || err_text.contains("Successfully paired"));
 
@@ -521,6 +521,7 @@ pub async fn adb_shell(device: String, command: String, custom_path: Option<Stri
         .arg(&device)
         .arg("shell")
         .arg(&command)
+        .kill_on_drop(true)
         .output()
         .await;
 
@@ -574,6 +575,7 @@ pub async fn run_terminal_command(device: Option<String>, cmd: String, custom_pa
 
     let output = create_command(&exe_path)
         .args(&args)
+        .kill_on_drop(true)
         .output()
         .await;
 
@@ -590,7 +592,7 @@ pub async fn run_terminal_command(device: Option<String>, cmd: String, custom_pa
     }
 }
 
-fn split_args(s: &str) -> Result<Vec<String>, String> {
+pub(crate) fn split_args(s: &str) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -670,9 +672,9 @@ pub async fn install_apk(device: String, file_path: String, custom_path: Option<
 }
 
 #[tauri::command]
-pub async fn kill_adb(window: Window, custom_path: Option<String>) -> Result<serde_json::Value, String> {
+pub async fn kill_adb(app: tauri::AppHandle, custom_path: Option<String>) -> Result<serde_json::Value, String> {
     let adb_path = get_binary_path("adb", custom_path);
-    let _ = window.emit("scrcpy-log", "[SYSTEM] Terminating ADB stack...".to_string());
+    let _ = app.emit("scrcpy-log", "[SYSTEM] Terminating ADB stack...".to_string());
     
     let mut child = create_command(&adb_path)
         .arg("kill-server")
@@ -699,7 +701,7 @@ pub async fn kill_adb(window: Window, custom_path: Option<String>) -> Result<ser
             .await;
     }
 
-    let _ = window.emit("scrcpy-log", "[SYSTEM] ADB Stack Terminated.".to_string());
+    let _ = app.emit("scrcpy-log", "[SYSTEM] ADB Stack Terminated.".to_string());
     Ok(json!({ "success": true, "message": "ADB Stack Terminated" }))
 }
 
@@ -708,7 +710,7 @@ pub async fn list_scrcpy_options(device: String, arg: String, custom_path: Optio
     let exe_path = get_binary_path("scrcpy", custom_path);
     
     let mut command = create_command(&exe_path);
-    command.arg("-s").arg(&device).arg(&arg);
+    command.arg("-s").arg(&device).arg(&arg).kill_on_drop(true);
     
     let output = command.output().await;
 
@@ -2333,7 +2335,7 @@ pub async fn stop_scrcpy(state: State<'_, ScrcpyState>, device: String) -> Resul
 }
 
 #[tauri::command]
-pub async fn download_scrcpy(window: Window) -> Result<(), String> {
+pub async fn download_scrcpy(app: tauri::AppHandle) -> Result<(), String> {
     use std::io::Write;
     
     let (os_tag, arch_tag, extension) = if cfg!(target_os = "windows") {
@@ -2348,8 +2350,8 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
         return Err("Unsupported OS for auto-download".to_string());
     };
 
-    window.emit("scrcpy-log", format!("[SYSTEM] Detecting platform: {} ({})", os_tag, arch_tag)).unwrap();
-    window.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": format!("Fetching latest {} release...", arch_tag) })).unwrap();
+    app.emit("scrcpy-log", format!("[SYSTEM] Detecting platform: {} ({})", os_tag, arch_tag)).unwrap();
+    app.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": format!("Fetching latest {} release...", arch_tag) })).unwrap();
 
     let client = reqwest::Client::builder().user_agent("ScrcpyGui-Downloader").build().map_err(|e| e.to_string())?;
     
@@ -2377,7 +2379,7 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
                 }
             }
         } else if resp.status() == reqwest::StatusCode::FORBIDDEN {
-            window.emit("scrcpy-log", "[SYSTEM] API rate limited, attempting fallback discovery...").unwrap();
+            app.emit("scrcpy-log", "[SYSTEM] API rate limited, attempting fallback discovery...").unwrap();
             used_fallback = true;
         }
     } else {
@@ -2395,7 +2397,7 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
             if tag.starts_with('v') {
                 filename = format!("scrcpy-{}-{}{}", arch_tag, tag, extension);
                 download_url = format!("https://github.com/Genymobile/scrcpy/releases/download/{}/{}", tag, filename);
-                window.emit("scrcpy-log", format!("[SYSTEM] Discovered latest tag via fallback: {}", tag)).unwrap();
+                app.emit("scrcpy-log", format!("[SYSTEM] Discovered latest tag via fallback: {}", tag)).unwrap();
             }
         }
     }
@@ -2404,10 +2406,10 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
         return Err(format!("Could not find {} binary. (API rate limit might be active)", arch_tag));
     }
 
-    window.emit("scrcpy-log", format!("[SYSTEM] Found asset: {}", filename)).unwrap();
+    app.emit("scrcpy-log", format!("[SYSTEM] Found asset: {}", filename)).unwrap();
 
     let current_dir = install_base_dir()?;
-    window.emit("scrcpy-log", format!("[SYSTEM] Installing to: {}", current_dir.join("scrcpy-bin").display())).unwrap();
+    app.emit("scrcpy-log", format!("[SYSTEM] Installing to: {}", current_dir.join("scrcpy-bin").display())).unwrap();
 
     let temp_archive_path = current_dir.join(format!("scrcpy_temp{}", extension));
     let extract_path = current_dir.join("scrcpy-bin");
@@ -2419,7 +2421,7 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
             .map_err(|e| format!("Failed to connect to download URL: {}", e))?;
         let total_size = download_resp.content_length().unwrap_or(0);
         
-        window.emit("scrcpy-log", format!("[SYSTEM] Downloading: {} MB", total_size / 1024 / 1024)).unwrap();
+        app.emit("scrcpy-log", format!("[SYSTEM] Downloading: {} MB", total_size / 1024 / 1024)).unwrap();
 
         let mut downloaded: u64 = 0;
         let mut last_percent: Option<u64> = None;
@@ -2431,14 +2433,14 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
                 if last_percent != Some(percent) {
                     last_percent = Some(percent);
                     // The frontend listens for progress as a "scrcpy-status" payload.
-                    let _ = window.emit("scrcpy-status", json!({ "type": "download-progress", "percent": percent }));
+                    let _ = app.emit("scrcpy-status", json!({ "type": "download-progress", "percent": percent }));
                 }
             }
         }
     }
     
-    window.emit("scrcpy-log", "[SYSTEM] Download finished. Starting extraction...").unwrap();
-    window.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": "Extracting binaries..." })).unwrap();
+    app.emit("scrcpy-log", "[SYSTEM] Download finished. Starting extraction...").unwrap();
+    app.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": "Extracting binaries..." })).unwrap();
 
     let temp_extract_dir = current_dir.join("temp_extract");
     if temp_extract_dir.exists() {
@@ -2447,12 +2449,12 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
     std::fs::create_dir_all(&temp_extract_dir).map_err(|e| e.to_string())?;
 
     if extension == ".zip" {
-        window.emit("scrcpy-log", "[SYSTEM] Decompressing ZIP archive...").unwrap();
+        app.emit("scrcpy-log", "[SYSTEM] Decompressing ZIP archive...").unwrap();
         let file = std::fs::File::open(&temp_archive_path).map_err(|e| format!("Failed to open zip: {}", e))?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Failed to read zip archive: {}", e))?;
         archive.extract(&temp_extract_dir).map_err(|e| format!("Failed to extract: {}", e))?;
     } else {
-        window.emit("scrcpy-log", "[SYSTEM] Decompressing TAR.GZ archive...").unwrap();
+        app.emit("scrcpy-log", "[SYSTEM] Decompressing TAR.GZ archive...").unwrap();
         let file = std::fs::File::open(&temp_archive_path).map_err(|e| format!("Failed to open tar.gz: {}", e))?;
         let tar = GzDecoder::new(file);
         let mut archive = Archive::new(tar);
@@ -2483,7 +2485,7 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
 
     installed?;
 
-    window.emit("scrcpy-status", json!({ "type": "download-complete", "success": true, "message": extract_path.to_string_lossy() })).unwrap();
+    app.emit("scrcpy-status", json!({ "type": "download-complete", "success": true, "message": extract_path.to_string_lossy() })).unwrap();
     Ok(())
 }
 

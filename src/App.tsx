@@ -7,17 +7,20 @@ import LogPanel from "./components/LogPanel";
 import Header from "./components/Header";
 import SessionBehavior from "./components/SessionBehavior";
 import ShortcutsPanel from "./components/ShortcutsPanel";
+import McpPanel from "./components/McpPanel";
+import { useMcpBridge } from "./hooks/useMcpBridge";
 import Footer from "./components/Footer";
 import ErrorBoundary from "./components/ErrorBoundary";
 import OnboardingModal from "./components/OnboardingModal";
 import ThemedModal from "./components/ThemedModal";
 import EmulatorPanel from "./components/Emulators/EmulatorPanel";
-import { useScrcpy } from "./hooks/useScrcpy";
+import { ScrcpyConfig, useScrcpy } from "./hooks/useScrcpy";
 import { getVersion } from '@tauri-apps/api/app';
 import { useI18n } from "./i18n";
 
 function App() {
-  const { t } = useI18n();
+  const { t, locale, setLocale } = useI18n();
+  const scrcpy = useScrcpy();
   const {
     devices,
     deviceModels,
@@ -59,8 +62,10 @@ function App() {
     clearHistory,
     isOnboardingOpen,
     setIsOnboardingOpen,
-    completeOnboarding
-  } = useScrcpy();
+    completeOnboarding,
+    shortcutModifier,
+    setShortcutModifier
+  } = scrcpy;
 
   const [alertState, setAlertState] = useState<{
     isOpen: boolean;
@@ -248,18 +253,15 @@ function App() {
     }
   }, [activeDevice]);
 
-  const VALID_SHORTCUT_MODIFIERS = ['Alt', 'Ctrl', 'Ctrl+Alt'];
-
-  const handleStart = async (serial?: string) => {
+  // `overrides` apply to this session only and are never persisted.
+  const handleStart = async (serial?: string, overrides?: Partial<ScrcpyConfig>) => {
     const device = serial ?? activeDevice;
     if (!device) {
       showAlert(t('alerts.noDeviceSelectedTitle'), t('alerts.noDeviceSelectedMessage'), "warning");
       return;
     }
-    const stored = localStorage.getItem('scrcpy_shortcut_modifier') ?? 'Alt';
-    const shortcutMod = VALID_SHORTCUT_MODIFIERS.includes(stored) ? stored : 'Alt';
     // The device is passed explicitly: config.device only catches up after the next render.
-    await runScrcpy({ ...config, device, shortcutMod });
+    return runScrcpy({ ...config, shortcutMod: shortcutModifier, ...overrides, device });
   };
 
   const handleOpenScreen = async (serial: string) => {
@@ -269,9 +271,10 @@ function App() {
     else await handleStart(serial);
   };
 
-  const handleStop = async () => {
-    if (!activeDevice) return;
-    await stopScrcpy(activeDevice);
+  const handleStop = async (serial?: string) => {
+    const device = serial ?? activeDevice;
+    if (!device) return;
+    return stopScrcpy(device);
   };
 
   const handleRefresh = () => {
@@ -341,22 +344,22 @@ function App() {
         defaultPath: startPath || undefined
       });
       if (selected && typeof selected === 'string') {
-        setConfig(prev => ({ ...prev, scrcpyPath: selected }));
-        setLogs(prev => [...prev.slice(-100), t('logs.customScrcpyPathSet', { path: selected })]);
-        // Trigger a check with the new path
-        setTimeout(() => checkScrcpy(selected), 100);
+        applyScrcpyPath(selected);
       }
     } catch (e) {
       console.error(e);
     }
   };
 
-  const handleResetPath = async () => {
-    setConfig(prev => ({ ...prev, scrcpyPath: undefined }));
-    setLogs(prev => [...prev.slice(-100), t('logs.customScrcpyPathCleared')]);
-    // Trigger a check with no custom path
-    setTimeout(() => checkScrcpy(undefined), 100);
+  // No path resets to the default one.
+  const applyScrcpyPath = (path?: string) => {
+    setConfig(prev => ({ ...prev, scrcpyPath: path }));
+    setLogs(prev => [...prev.slice(-100), path ? t('logs.customScrcpyPathSet', { path }) : t('logs.customScrcpyPathCleared')]);
+    // Trigger a check with the new path
+    setTimeout(() => checkScrcpy(path), 100);
   };
+
+  useMcpBridge({ ...scrcpy, locale, setLocale, handleStart, handleStop, applyScrcpyPath });
 
   return (
     <ErrorBoundary>
@@ -379,7 +382,7 @@ function App() {
             binaryStatus={scrcpyStatus}
             onDownload={downloadScrcpy}
             onSetPath={handleSetPath}
-            onResetPath={handleResetPath}
+            onResetPath={() => applyScrcpyPath()}
             isDownloading={isDownloading}
             downloadProgress={downloadProgress}
             version={appVersion}
@@ -388,7 +391,7 @@ function App() {
           <div className="flex-1 overflow-y-auto flex flex-col pt-6 custom-scrollbar">
             <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 px-6 pb-6">
               <div className="lg:col-span-3 flex flex-col">
-                <div className="transition-all duration-700">
+                <div className="flex-1 flex flex-col transition-all duration-700">
                   <Sidebar
                     devices={devices}
                     deviceModels={deviceModels}
@@ -421,7 +424,7 @@ function App() {
                     config={config}
                     setConfig={setConfig}
                     onStart={() => handleStart()}
-                    onStop={handleStop}
+                    onStop={() => handleStop()}
                     isRunning={sessionRunning}
                     detectedCameras={detectedCameras}
                     renderDriverSupport={renderDriverSupport}
@@ -432,7 +435,7 @@ function App() {
                     }}
                   />
                 </div>
-                <div className="relative z-10">
+                <div className="relative z-10 flex-1 flex flex-col">
                   <LogPanel
                     logs={logs}
                     onClear={clearLogs}
@@ -444,7 +447,8 @@ function App() {
 
               <div className="lg:col-span-3 flex flex-col gap-6">
                 <SessionBehavior config={config} setConfig={setConfig} />
-                <ShortcutsPanel />
+                <ShortcutsPanel modifier={shortcutModifier} onModifierChange={setShortcutModifier} />
+                <McpPanel />
               </div>
             </div>
 

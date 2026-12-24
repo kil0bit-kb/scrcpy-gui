@@ -1,6 +1,6 @@
 [package]
 name = "scrcpy-gui-v3"
-version = "4.2.1"
+version = "4.3.0"
 authors = ["KB-kil0bit"]
 description = "A modern GUI for Scrcpy written in React and Rust"
 edition = "2021"
@@ -36,6 +36,10 @@ chrono = "0.4.43"
 tauri-plugin-global-shortcut = "2"
 clap = { version = "4", features = ["derive"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+# The local MCP server (src/mcp): HTTP on 127.0.0.1, a random token, PNG replies.
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+getrandom = "0.3"
+base64 = "0.22"
 
 # Windows-only: read the scrcpy mirror window's client-area position natively
 # (EnumWindows + ClientToScreen) to persist it across sessions. Pinned to the

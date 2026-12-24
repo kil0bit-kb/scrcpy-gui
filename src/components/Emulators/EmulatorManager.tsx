@@ -41,7 +41,7 @@ const BUTTON_DANGER = `${BUTTON} border-red-500/40 text-red-400 enabled:hover:bg
 const HEADING = "text-[11px] font-black uppercase tracking-widest rtl:tracking-normal text-zinc-400";
 const NOTE = "text-[11px] text-zinc-400 leading-relaxed";
 
-interface Dialog {
+export interface Dialog {
     title: string;
     message: string;
     kind: "warning" | "error" | "info";
@@ -50,7 +50,7 @@ interface Dialog {
 }
 
 /** Initial focus, Tab wrapping, Escape and focus return for the topmost dialog. */
-function useDialogKeys(ref: RefObject<HTMLElement | null>, onClose: () => void, active: boolean) {
+export function useDialogKeys(ref: RefObject<HTMLElement | null>, onClose: () => void, active: boolean) {
     const close = useRef(onClose);
     close.current = onClose;
     useEffect(() => {
@@ -85,7 +85,7 @@ function useDialogKeys(ref: RefObject<HTMLElement | null>, onClose: () => void, 
     }, [ref, active]);
 }
 
-function ConfirmDialog({ dialog, onClose }: { dialog: Dialog; onClose: () => void }) {
+export function ConfirmDialog({ dialog, onClose }: { dialog: Dialog; onClose: () => void }) {
     const { t } = useI18n();
     const ref = useRef<HTMLDivElement>(null);
     useDialogKeys(ref, onClose, true);
