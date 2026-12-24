@@ -8,7 +8,7 @@ export function buildMcpConfig(client: McpClientKind, url: string, token: string
     const json = (value: unknown) => JSON.stringify(value, null, 2);
     switch (client) {
         case "claude":
-            return `claude mcp add --transport http ${SERVER} ${url} --header "Authorization: ${auth}"`;
+            return `claude mcp add --transport http --scope user ${SERVER} ${url} --header "Authorization: ${auth}"`;
         case "codex":
             return `[mcp_servers.scrcpy_gui]\nurl = "${url}"\nhttp_headers = { "Authorization" = "${auth}" }`;
         case "vscode":

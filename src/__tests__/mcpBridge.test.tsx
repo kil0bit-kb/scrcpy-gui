@@ -68,6 +68,7 @@ beforeEach(async () => {
     await screen.findByText("R5CT1");
 });
 afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     document.documentElement.removeAttribute("dir");
 });
@@ -115,6 +116,45 @@ describe("MCP bridge", () => {
             config: expect.objectContaining({ bitrate: 2, device: "R5CT1", shortcutMod: "Alt" }),
         });
         expect((await ask("get_state")).data.settings.bitrate).toBe(12);
+    });
+
+    const setRunning = (running: boolean) => {
+        const status = vi.mocked(listen).mock.calls.filter(([e]) => e === "scrcpy-status").pop()![1] as any;
+        act(() => status({ payload: { device: "R5CT1", running } }));
+    };
+    const runs = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === "run_scrcpy");
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    // Unlike ask(), returns before the reply, so status events can render while the request waits.
+    const send = async (action: string) => {
+        const id = ++nextId;
+        await act(async () => void request({ payload: { id, action, params: {} } }));
+        return () => (replies().find(([, a]: any) => a.id === id)?.[1] as any)?.result;
+    };
+
+    it("start_session right after stop_session waits for the stopped status event", async () => {
+        setRunning(true);
+        vi.useFakeTimers();
+        expect((await ask("stop_session")).ok).toBe(true);
+        const reply = await send("start_session");
+        await wait(200);
+        expect(reply()).toBeUndefined();
+        expect(runs()).toHaveLength(0);
+        setRunning(false);
+        await wait(50);
+        expect(reply()).toEqual({ ok: true, data: { device: "R5CT1" } });
+        expect(runs()).toHaveLength(1);
+    });
+
+    it("start_session refuses a session that is still running after 2 s", async () => {
+        await ask("start_session");
+        setRunning(true);
+        vi.useFakeTimers();
+        const reply = await send("start_session");
+        await wait(1950);
+        expect(reply()).toBeUndefined();
+        await wait(50);
+        expect(reply()).toEqual({ ok: false, error: "session already running on R5CT1" });
+        expect(runs()).toHaveLength(1);
     });
 
     it("replies with errors", async () => {

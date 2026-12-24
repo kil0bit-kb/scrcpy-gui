@@ -158,7 +158,7 @@ describe("buildMcpConfig", () => {
 
     it("writes the Claude Code command and the Codex table", () => {
         expect(buildMcpConfig("claude", ...args)).toBe(
-            `claude mcp add --transport http scrcpy-gui ${URL} --header "Authorization: Bearer tok123"`,
+            `claude mcp add --transport http --scope user scrcpy-gui ${URL} --header "Authorization: Bearer tok123"`,
         );
         expect(buildMcpConfig("codex", ...args)).toBe(
             `[mcp_servers.scrcpy_gui]\nurl = "${URL}"\nhttp_headers = { "Authorization" = "Bearer tok123" }`,

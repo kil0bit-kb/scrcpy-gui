@@ -88,7 +88,11 @@ fn checked(reply: Value) -> Result<Value> {
         let message = ["message", "stderr", "output", "stdout"]
             .iter()
             .find_map(|k| reply[*k].as_str().filter(|s| !s.trim().is_empty()))
-            .unwrap_or("The command failed");
+            .map(str::to_string)
+            .unwrap_or_else(|| match reply["code"].as_i64() {
+                Some(code) => format!("The command failed with exit code {code}"),
+                None => "The command failed".into(),
+            });
         return Err(ToolError::failed(message.trim()));
     }
     Ok(reply)
@@ -494,5 +498,9 @@ mod tests {
         assert_eq!(checked(failed).unwrap_err().message, "no device");
         assert!(checked(json!({ "error": true, "message": "ADB returned error" })).is_err());
         assert!(checked(json!({ "success": true })).is_ok());
+        let shell = json!({ "success": false, "output": "", "stderr": "ls: /nope: No such file\n", "code": 1 });
+        assert_eq!(checked(shell).unwrap_err().message, "ls: /nope: No such file");
+        let silent = json!({ "success": false, "output": "", "stderr": "", "code": 1 });
+        assert_eq!(checked(silent).unwrap_err().message, "The command failed with exit code 1");
     }
 }
