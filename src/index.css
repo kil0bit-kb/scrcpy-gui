@@ -27,6 +27,12 @@
   --scrollbar-thumb: #27272a;
   --scrollbar-thumb-hover: #3f3f46;
   --swatch-border: rgba(255, 255, 255, 0.15);
+
+  /* Surfaces: top-level cards and modals */
+  --card-bg: var(--glass-bg);
+  --card-border: var(--glass-border);
+  --card-inset: rgba(0, 0, 0, 0.25);
+  --modal-bg: rgba(9, 9, 11, 0.95);
 }
 
 /* ── Color themes (dark) ────────────────────────────── */
@@ -76,6 +82,10 @@
   --scrollbar-thumb: #d6d3d1;
   --scrollbar-thumb-hover: #a8a29e;
   --swatch-border: rgba(28, 25, 23, 0.25);
+  --card-bg: rgba(245, 245, 244, 0.6);
+  --card-border: var(--border-base);
+  --card-inset: rgba(231, 229, 228, 0.5);
+  --modal-bg: rgba(255, 255, 255, 0.95);
   color-scheme: light;
 }
 
@@ -134,6 +144,39 @@ body {
   border: 1px solid var(--glass-border);
 }
 
+/* One look for every top-level panel. Unlayered like .glass, so no utility can drift it.
+   .card-surface is the border and background alone, for boxes with their own shape. */
+.card,
+.card-surface {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.card {
+  border-radius: 1rem;
+  padding: 0.875rem;
+}
+
+.card-interactive {
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.card-interactive:hover {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--card-border));
+  background: color-mix(in srgb, var(--primary) 5%, var(--card-bg));
+}
+
+/* In the components layer so a modal's own accent border (border-primary/30, ...) still wins. */
+@layer components {
+  .modal-surface {
+    background: var(--modal-bg);
+    border: 1px solid var(--border-base);
+    border-radius: 1.5rem;
+  }
+}
+
 /* Custom Range Slider */
 .custom-range::-webkit-slider-thumb {
   appearance: none;
@@ -174,33 +217,7 @@ body {
   appearance: textfield;
 }
 
-/* ── .force-dark: element stays dark regardless of mode ─── */
-/* Used on the terminal/log panel so it always looks like a dark terminal. */
-[data-mode='light'] .force-dark,
-[data-mode='light'] .force-dark.glass {
-  background-color: rgba(9, 9, 11, 0.94) !important;
-  border-color: rgba(255, 255, 255, 0.07) !important;
-}
-
-[data-mode='light'] .force-dark .text-white    { color: #ffffff     !important; }
-[data-mode='light'] .force-dark .text-zinc-200 { color: #e4e4e7     !important; }
-[data-mode='light'] .force-dark .text-zinc-300 { color: #d4d4d8     !important; }
-[data-mode='light'] .force-dark .text-zinc-400 { color: #a1a1aa     !important; }
-[data-mode='light'] .force-dark .text-zinc-500 { color: #71717a     !important; }
-[data-mode='light'] .force-dark .text-zinc-600 { color: #52525b     !important; }
-[data-mode='light'] .force-dark .text-zinc-700 { color: #3f3f46     !important; }
-
-[data-mode='light'] .force-dark .border-zinc-800       { border-color: #27272a                  !important; }
-[data-mode='light'] .force-dark .border-zinc-800\/80   { border-color: rgba(39,39,42,0.8)       !important; }
-[data-mode='light'] .force-dark .border-zinc-900       { border-color: #18181b                  !important; }
-
-[data-mode='light'] .force-dark .bg-black\/60          { background-color: rgba(0,0,0,0.92)     !important; }
-[data-mode='light'] .force-dark .bg-black\/40          { background-color: rgba(0,0,0,0.80)     !important; }
-[data-mode='light'] .force-dark .bg-zinc-900\/40       { background-color: rgba(24,24,27,0.90)  !important; }
-[data-mode='light'] .force-dark .bg-white\/5           { background-color: rgba(255,255,255,0.05) !important; }
-
-[data-mode='light'] .force-dark .placeholder\:text-zinc-500::placeholder       { color: #71717a !important; }
-[data-mode='light'] .force-dark .focus\:placeholder\:text-zinc-600:focus::placeholder { color: #52525b !important; }
+/* ── Light mode utility overrides ───────────────────── */
 /* Outside @layer so they win over Tailwind utilities. Stone-based for warmth. */
 
 /* Solid backgrounds */
@@ -254,14 +271,36 @@ body {
 
 /* Borders – stone-300 base keeps cards defined without harsh column artifacts */
 [data-mode='light'] .border-zinc-800     { border-color: var(--border-base); }        /* stone-300 */
-[data-mode='light'] .border-zinc-800\/50 { border-color: rgb(214 211 209 / 20%); }    /* very subtle */
-[data-mode='light'] .border-zinc-800\/60 { border-color: rgb(214 211 209 / 30%); }
-[data-mode='light'] .border-zinc-800\/80 { border-color: rgb(214 211 209 / 50%); }
-[data-mode='light'] .border-zinc-700     { border-color: #e7e5e4; }
+[data-mode='light'] .border-zinc-800\/50 { border-color: color-mix(in srgb, var(--border-base) 50%, transparent); }
+[data-mode='light'] .border-zinc-800\/60 { border-color: color-mix(in srgb, var(--border-base) 60%, transparent); }
+[data-mode='light'] .border-zinc-800\/80 { border-color: color-mix(in srgb, var(--border-base) 80%, transparent); }
+[data-mode='light'] .border-zinc-700     { border-color: #a8a29e; }  /* checkboxes and chips */
 [data-mode='light'] .border-zinc-700\/30 { border-color: rgb(231 229 228 / 40%); }
-[data-mode='light'] .border-zinc-900     { border-color: #78716c; }
+[data-mode='light'] .border-zinc-900     { border-color: var(--border-base); }
 [data-mode='light'] .border-zinc-500     { border-color: #57534e; }
 [data-mode='light'] .border-white\/5     { border-color: rgb(28 25 23 / 10%); }
+[data-mode='light'] .border-t-zinc-700\/50 { border-top-color: #a8a29e; }    /* tooltip arrow */
+[data-mode='light'] .border-b-zinc-700\/50 { border-bottom-color: #a8a29e; }
+
+/* Hover, focus and remaining fills that would otherwise keep their dark values */
+[data-mode='light'] .hover\:border-zinc-700:hover { border-color: #a8a29e; }
+[data-mode='light'] .hover\:border-zinc-800:hover { border-color: var(--border-base); }
+[data-mode='light'] .hover\:bg-black:hover,
+[data-mode='light'] .hover\:bg-zinc-950:hover,
+[data-mode='light'] .hover\:bg-zinc-900\/60:hover { background-color: rgb(28 25 23 / 6%); }
+[data-mode='light'] .hover\:bg-zinc-800\/50:hover,
+[data-mode='light'] .hover\:bg-zinc-800\/60:hover { background-color: rgb(231 229 228 / 90%); }
+[data-mode='light'] .hover\:bg-zinc-700:hover   { background-color: #d6d3d1; }
+[data-mode='light'] .hover\:bg-white\/5:hover { background-color: rgb(28 25 23 / 6%); }
+[data-mode='light'] .focus\:bg-black\/60:focus   { background-color: rgb(0 0 0 / 8%); }
+[data-mode='light'] .bg-zinc-800\/70            { background-color: var(--bg-input); }
+[data-mode='light'] option                       { background-color: var(--bg-surface); }
+[data-mode='light'] .hover\:text-zinc-300:hover,
+[data-mode='light'] .group:hover .group-hover\:text-zinc-200,
+[data-mode='light'] .group:hover .group-hover\:text-zinc-300,
+[data-mode='light'] .group:hover .group-hover\:text-white { color: var(--text-base); }
+[data-mode='light'] .hover\:text-zinc-400:hover,
+[data-mode='light'] .group:hover .group-hover\:text-zinc-400 { color: #44403c; }
 
 /* Theme swatch: ring colors and offset adapt to mode (used in Header) */
 [data-mode='light'] .ring-white        { --tw-ring-color: #1c1917; }
@@ -269,8 +308,10 @@ body {
 
 /* In light mode, the warm-stone bg is opaque enough; backdrop-filter only
    adds an edge shimmer at the rounded card boundary that reads as a stray
-   vertical line. Force-dark panels (terminal) keep their own !important bg. */
-[data-mode='light'] .glass {
+   vertical line. */
+[data-mode='light'] .glass,
+[data-mode='light'] .card,
+[data-mode='light'] .card-surface {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }

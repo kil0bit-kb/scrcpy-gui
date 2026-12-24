@@ -41,6 +41,7 @@ export interface SidebarProps {
     historyDevices?: string[];
     clearHistory?: () => void;
     mdnsDevices?: MdnsDevice[];
+    emulatorPanel?: React.ReactNode;
 }
 
 export default function Sidebar({
@@ -58,7 +59,8 @@ export default function Sidebar({
     onFilePush,
     historyDevices = [],
     clearHistory = () => { },
-    mdnsDevices = []
+    mdnsDevices = [],
+    emulatorPanel
 }: SidebarProps) {
     const { t } = useI18n();
     const [activeTab, setActiveTab] = React.useState<'usb' | 'wireless'>('usb');
@@ -140,8 +142,8 @@ export default function Sidebar({
 
     return (
         <>
-        <aside className="lg:col-span-3 space-y-4">
-            <div className="glass p-4 rounded-xl space-y-4 border border-zinc-800 bg-zinc-900/40 backdrop-blur-md">
+        <aside className="lg:col-span-3 flex-1 flex flex-col gap-4">
+            <div className="card space-y-4">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-zinc-800/50 pb-2 mb-1">
                     <h2 className="text-[11px] font-black uppercase tracking-widest flex items-center gap-2 text-zinc-400">
                         <Smartphone size={14} className="text-primary" />
@@ -179,6 +181,7 @@ export default function Sidebar({
                                     <button
                                         key={d}
                                         onClick={() => onSelectDevice(d)}
+                                        title={/^emulator-\d+$/.test(d) ? d : undefined}
                                         className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition-all text-left group ${isSelected ? 'bg-primary/5 border-primary/30' : 'bg-black/20 border-zinc-800/50 hover:border-zinc-700'}`}
                                     >
                                         <div className={`p-1.5 rounded-md transition-colors ${isSelected ? 'bg-primary text-on-primary' : 'bg-zinc-800 text-zinc-500 group-hover:text-zinc-300'}`}>
@@ -393,7 +396,7 @@ export default function Sidebar({
 
             <div
                 onClick={onFilePush}
-                className="glass p-5 rounded-xl flex flex-col items-center justify-center space-y-2 cursor-pointer hover:bg-primary/5 transition-all border-2 border-dashed border-zinc-800/50 hover:border-primary/30 group bg-zinc-900/40 backdrop-blur-md"
+                className="card card-interactive flex flex-col items-center justify-center space-y-2 cursor-pointer group"
             >
                 <div className="p-3 bg-primary/10 rounded-full group-hover:bg-primary/20 transition-colors">
                     <UploadCloud className="text-primary group-hover:scale-110 transition-transform" size={24} />
@@ -403,6 +406,7 @@ export default function Sidebar({
                     <p className="text-[9px] text-zinc-500 font-bold uppercase tracking-tighter mt-1 opacity-60">{t('sidebar.flashPushSubtitle')}</p>
                 </div>
             </div>
+            {emulatorPanel}
         </aside>
 
         {pairingTarget && (
@@ -411,7 +415,7 @@ export default function Sidebar({
                 onClick={(e) => { if (e.target === e.currentTarget) setPairingTarget(null); }}
             >
                 <div className="absolute inset-0 bg-black/60 backdrop-blur-md" />
-                <div className="relative w-full max-w-sm bg-zinc-950/90 border border-primary/30 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] overflow-hidden backdrop-blur-2xl p-6">
+                <div className="modal-surface relative w-full max-w-sm border-primary/30 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] overflow-hidden backdrop-blur-2xl p-6">
                     <button
                         onClick={() => setPairingTarget(null)}
                         className="absolute top-4 right-4 p-2 rounded-xl text-zinc-500 hover:text-white hover:bg-white/5 transition-all active:scale-90"

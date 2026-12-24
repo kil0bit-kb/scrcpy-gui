@@ -1,5 +1,6 @@
 import { X, AlertTriangle, AlertCircle, Info, CheckCircle2 } from 'lucide-react';
 import React from 'react';
+import { useI18n } from '../i18n';
 
 type ModalKind = 'warning' | 'error' | 'info' | 'success';
 
@@ -28,6 +29,7 @@ export default function ThemedModal({
     cancelLabel = 'Cancel',
     onCancel
 }: ThemedModalProps) {
+    const { t } = useI18n();
     if (!isOpen) return null;
 
     const config = {
@@ -72,7 +74,7 @@ export default function ThemedModal({
             <div className="absolute inset-0 bg-black/60 backdrop-blur-md animate-in fade-in duration-300"></div>
 
             {/* Modal Container */}
-            <div className={`relative w-full max-w-md bg-zinc-950/90 border ${current.border} rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] overflow-hidden animate-in zoom-in-95 fade-in duration-300 flex flex-col backdrop-blur-2xl`}>
+            <div className={`modal-surface relative w-full max-w-md ${current.border} shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] overflow-hidden animate-in zoom-in-95 fade-in duration-300 flex flex-col backdrop-blur-2xl`}>
 
                 {/* Decorative Glow */}
                 <div className={`absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 bg-radial-gradient from-current via-transparent to-transparent opacity-20 blur-3xl pointer-events-none`}></div>
@@ -82,6 +84,7 @@ export default function ThemedModal({
                 <div className="absolute top-4 right-4 z-10">
                     <button
                         onClick={onClose}
+                        aria-label={t('common.close')}
                         className="p-2 rounded-xl text-zinc-500 hover:text-white hover:bg-white/5 transition-all active:scale-90"
                     >
                         <X size={20} />

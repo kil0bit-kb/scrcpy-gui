@@ -275,7 +275,7 @@ export default function ControlPanel({
 
     return (
         <main className="lg:col-span-6 space-y-4">
-            <div className="glass p-3.5 rounded-2xl border border-zinc-800 bg-zinc-900/50 backdrop-blur-md">
+            <div className="card">
                 <div className="flex items-center gap-2 mb-1.5">
                     <label className="text-[10px] font-black uppercase text-zinc-400 tracking-widest">{t('controlPanel.captureSource')}</label>
                 </div>
@@ -304,7 +304,7 @@ export default function ControlPanel({
                 </div>
             </div>
 
-            <div className="glass p-3.5 rounded-xl space-y-3 transition-all duration-300 border border-zinc-800 bg-zinc-900/40 backdrop-blur-md relative z-20">
+            <div className="card space-y-3 relative z-20">
                 <div className="flex justify-between items-center border-b border-zinc-800/60 pb-1.5 mb-1">
                     <div className="flex items-center gap-3">
                         <h2 className="text-[11px] font-black uppercase text-zinc-400 tracking-widest">{t('controlPanel.engineConfiguration')}</h2>
@@ -668,8 +668,8 @@ export default function ControlPanel({
                         {/* Dark Red Gradient Background */}
                         <div className="absolute inset-0 bg-gradient-to-r from-red-600 to-red-900 group-hover:from-red-500 group-hover:to-red-800 transition-all" />
 
-                        <span className="relative z-10 flex items-center justify-center gap-3 text-white">
-                            <Square fill="white" size={18} className="group-hover:rotate-90 transition-transform duration-500" />
+                        <span className="relative z-10 flex items-center justify-center gap-3 text-red-50">
+                            <Square fill="currentColor" size={18} className="group-hover:rotate-90 transition-transform duration-500" />
                             {t('controlPanel.stopSession')}
                         </span>
                     </button>

@@ -37,7 +37,7 @@ export default function Header({ onThemeChange, currentTheme, colorMode, onColor
         <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 px-2 py-4">
             {showHelp && (
                 <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-                    <div className="glass max-w-md w-full p-6 rounded-2xl border border-zinc-800 shadow-2xl animate-in fade-in zoom-in-95 duration-200 bg-zinc-950/90">
+                    <div className="modal-surface max-w-md w-full p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
                         <div className="flex justify-between items-center mb-4">
                             <h3 className="text-sm font-black uppercase tracking-widest text-primary flex items-center gap-2">
                                 <HelpCircle size={18} /> {t('header.manualSetupGuide')}
@@ -194,7 +194,7 @@ export default function Header({ onThemeChange, currentTheme, colorMode, onColor
                     </button>
                 )}
 
-                <div className="glass px-4 py-2 rounded-xl flex items-center gap-4 w-full md:w-auto justify-between md:justify-start border border-zinc-800 bg-zinc-950/50 backdrop-blur-2xl shadow-2xl relative group overflow-hidden">
+                <div className="card-surface px-4 py-2 rounded-xl flex items-center gap-4 w-full md:w-auto justify-between md:justify-start shadow-2xl relative group overflow-hidden">
                     <div className="absolute inset-0 bg-emerald-500/5 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
 
                     <div className="flex flex-col min-w-[110px] relative z-10">
