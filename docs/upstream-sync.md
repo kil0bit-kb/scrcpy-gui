@@ -7,7 +7,7 @@ This repository is a fork. This is how to bring in changes from the original pro
 | `origin` | `https://github.com/vishwas0developers/scrcpy-gui.git` | The fork. The only place to push. |
 | `upstream` | `git@github.com:kil0bit-kb/scrcpy-gui.git` | The original project. Fetch only. |
 
-As of 2026-12-24, `main` is 26 commits ahead of `upstream/main` and 0 behind, and upstream's latest release tag is `v4.1.0`. Upstream's open pull request #140 (branch `scrcpy-v5-update`) contains no file changes.
+As of 2026-12-24, `main` contains everything on `upstream/main` (0 commits behind), and upstream's latest release tag is `v4.1.0`. Upstream's open pull request #140 (branch `scrcpy-v5-update`) contains no file changes.
 
 ## Once per clone
 
