@@ -11,6 +11,7 @@ This guide provides everything you need to know to get started with ScrcpyGUI, f
 4. [Connecting Your Device](#-connecting-your-device)
 5. [Feature Guide](#-feature-guide)
    - [Emulator Manager](#-emulator-manager)
+   - [MCP Server](#-mcp-server)
 6. [Troubleshooting](#-troubleshooting)
 
 ---
@@ -148,6 +149,9 @@ In the **Manage** dialog:
 Changing the system image or the storage size erases the device's data; the app asks first. A connected phone is never touched.
 
 Scripts and AI agents can do the same from the command line: see [Emulator CLI](docs/emulator-cli.md).
+
+### 🔌 MCP Server
+Let an AI agent control the running app. It is off by default: turn on the switch in the **MCP Server** card, then copy the configuration for your client. See [MCP server](docs/mcp-server.md) for the setup, the security switches and the tool list.
 
 ---
 
