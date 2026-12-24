@@ -339,6 +339,28 @@ fn extract_device_model(line: &str) -> Option<String> {
     Some(model.replace('_', " "))
 }
 
+fn is_emulator_serial(serial: &str) -> bool {
+    serial.strip_prefix("emulator-").is_some_and(|p| p.parse::<u16>().is_ok())
+}
+
+/// `{ serial: AVD name }` for the emulators among `serials`.
+async fn emulator_names(mut serials: Vec<String>) -> serde_json::Map<String, serde_json::Value> {
+    serials.retain(|s| is_emulator_serial(s));
+    if serials.is_empty() {
+        return serde_json::Map::new();
+    }
+    // The process scan blocks.
+    tauri::async_runtime::spawn_blocking(move || {
+        let env = crate::emulator::sdk::Env::discover(None, None);
+        crate::emulator::process::names(&env, &serials)
+            .into_iter()
+            .map(|(serial, name)| (serial, json!(name)))
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 pub async fn get_devices(custom_path: Option<String>) -> serde_json::Value {
     let adb_path = get_binary_path("adb", custom_path);
@@ -367,7 +389,8 @@ pub async fn get_devices(custom_path: Option<String>) -> serde_json::Value {
                      devices.push(serial);
                  }
 
-                 json!({ "error": false, "devices": devices, "deviceModels": device_models })
+                 let names = emulator_names(devices.clone()).await;
+                 json!({ "error": false, "devices": devices, "deviceModels": device_models, "emulatorNames": names })
              } else {
                  json!({ "error": true, "message": "ADB returned error" })
              }
@@ -875,6 +898,9 @@ pub struct ScrcpyConfig {
     /// Useful when the device reports incorrect encoder limits that prevent
     /// scrcpy from starting.
     ignore_video_encoder_constraints: Option<bool>,
+    /// The AVD name of an emulator, set by `run_scrcpy`; never sent by the UI.
+    #[serde(skip_deserializing)]
+    window_title: Option<String>,
 }
 
 /// Maps a modifier name to the scrcpy flag value that accepts both left and right variants.
@@ -1270,6 +1296,10 @@ fn build_scrcpy_args(config: &ScrcpyConfig, video_dir_fallback: Option<String>, 
         args.push(config.device.clone());
     }
 
+    if let Some(title) = &config.window_title {
+        args.push(format!("--window-title={}", title));
+    }
+
     let codec = config.codec.as_deref().unwrap_or("h264");
     args.push(format!("--video-codec={}", codec));
 
@@ -1315,6 +1345,10 @@ fn build_scrcpy_args(config: &ScrcpyConfig, video_dir_fallback: Option<String>, 
             args.push(format!("--audio-codec={}", codec));
             args.push("--audio-bit-rate=128k".to_string());
             args.push("--audio-buffer=50".to_string());
+            // A quick-booted emulator's default audio source fails and closes the mirror; playback capture does not.
+            if config.window_title.is_some() && config.session_mode != "camera" {
+                args.push("--audio-dup".to_string());
+            }
         }
         if let Some(aot) = config.always_on_top { if aot { args.push("--always-on-top".to_string()); } }
         if let Some(fs) = config.fullscreen { if fs { args.push("--fullscreen".to_string()); } }
@@ -1574,6 +1608,16 @@ pub async fn run_scrcpy(window: Window, state: State<'_, ScrcpyState>, config: S
 
     let video_dir = app_handle.path().video_dir().ok().map(|p| p.to_string_lossy().to_string());
 
+    let mut config = config;
+    config.window_title = emulator_names(vec![config.device.clone()])
+        .await
+        .get(&config.device)
+        .and_then(|name| name.as_str().map(String::from));
+    let target = match &config.window_title {
+        Some(name) if *name != config.device => format!("{} ({})", name, config.device),
+        _ => config.device.clone(),
+    };
+
     let exe_path = get_binary_path("scrcpy", config.scrcpy_path.clone());
 
     // Log the session details for the user
@@ -1588,7 +1632,7 @@ pub async fn run_scrcpy(window: Window, state: State<'_, ScrcpyState>, config: S
     let fps_label = format!("{}fps", config.fps.unwrap_or(60));
 
     let _ = window.emit("scrcpy-log", format!("[SYSTEM] Starting {} session...", mode_label));
-    let _ = window.emit("scrcpy-log", format!("[SYSTEM] Target: {} | Config: {} @ {}, {}", config.device, res_label, bitrate_label, fps_label));
+    let _ = window.emit("scrcpy-log", format!("[SYSTEM] Target: {} | Config: {} @ {}, {}", target, res_label, bitrate_label, fps_label));
 
     if config.record.unwrap_or(false) {
         let path = config.record_path.as_ref().map(|p| if p.is_empty() { "Videos" } else { p }).unwrap_or("Videos");
@@ -1837,6 +1881,7 @@ mod tests {
             window_x: None,
             window_y: None,
             ignore_video_encoder_constraints: None,
+            window_title: None,
         }
     }
 
@@ -1847,6 +1892,28 @@ mod tests {
         assert!(args.contains(&"-s".to_string()));
         assert!(args.contains(&"device1".to_string()));
         assert!(args.contains(&"--video-codec=h264".to_string()));
+    }
+
+    #[test]
+    fn test_build_scrcpy_args_emulator_window_title() {
+        let mut config = base_config("mirror");
+        let physical = build_scrcpy_args(&config, None, None);
+        assert!(!physical.iter().any(|a| a.starts_with("--window-title") || a == "--audio-dup"));
+
+        config.device = "emulator-5580".to_string();
+        config.window_title = Some("my_avd".to_string());
+        for codec in [None, Some("flac")] {
+            let args = build_scrcpy_args(&config, None, codec);
+            assert!(args.contains(&"--window-title=my_avd".to_string()), "{args:?}");
+        }
+        for (mode, audio, dup) in [("mirror", true, true), ("desktop", true, true), ("camera", true, false), ("mirror", false, false)] {
+            config.session_mode = mode.to_string();
+            config.audio_enabled = Some(audio);
+            let args = build_scrcpy_args(&config, None, None);
+            assert_eq!(args.contains(&"--audio-dup".to_string()), dup, "{mode} {audio}");
+        }
+        assert!(is_emulator_serial("emulator-5580"));
+        assert!(!is_emulator_serial("emulator-x") && !is_emulator_serial("192.168.0.2:5555"));
     }
 
     #[test]

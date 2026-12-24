@@ -31,7 +31,7 @@ export default function OnboardingModal({
             <div className="absolute inset-0 bg-black/80 backdrop-blur-xl animate-in fade-in duration-500"></div>
 
             {/* Modal Content */}
-            <div className="relative w-full max-w-2xl bg-zinc-950 border border-zinc-800 rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.5)] overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-10 duration-500">
+            <div className="modal-surface relative w-full max-w-2xl shadow-[0_0_50px_rgba(0,0,0,0.5)] overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-10 duration-500">
                 <div className="absolute top-0 right-0 p-6 z-30">
                     <button onClick={onClose} className="p-2 text-zinc-500 hover:text-white transition-colors">
                         <X size={24} />

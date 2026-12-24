@@ -126,7 +126,7 @@ export default function SessionBehavior({ config, setConfig }: SessionBehaviorPr
 
     return (
         <div className="space-y-4">
-            <div className="glass p-3.5 rounded-2xl space-y-2 border border-zinc-800 bg-zinc-900/40 backdrop-blur-md">
+            <div className="card space-y-2">
                 <div className="flex items-center gap-2 border-b border-zinc-800/50 pb-1.5 mb-1">
                     <Settings2 size={12} className="text-zinc-500" />
                     <h2 className="text-[10px] font-black uppercase text-zinc-400 tracking-widest">{t('sessionBehavior.title')}</h2>

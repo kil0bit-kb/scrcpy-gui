@@ -1,4 +1,7 @@
 mod commands;
+// Tauri-free emulator management, shared with the `scrcpy-emu` CLI.
+pub mod emulator;
+mod emulator_commands;
 // Windows-only: drag the borderless scrcpy window with the mouse
 // (Ctrl+Alt+Shift+W).
 #[cfg(target_os = "windows")]
@@ -177,11 +180,6 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             grab::register(app.handle());
 
-            // Show splashscreen instantly
-            if let Some(splash_window) = app.get_webview_window("splashscreen") {
-                splash_window.show().unwrap();
-            }
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -207,7 +205,28 @@ pub fn run() {
             commands::get_scrcpy_bin_dir,
             commands::run_terminal_command,
             commands::check_scrcpy_update,
-            get_app_version
+            get_app_version,
+            emulator_commands::emu_overview,
+            emulator_commands::emu_start,
+            emulator_commands::emu_stop,
+            emulator_commands::emu_restart,
+            emulator_commands::emu_optimize,
+            emulator_commands::emu_create,
+            emulator_commands::emu_rename,
+            emulator_commands::emu_clone,
+            emulator_commands::emu_delete,
+            emulator_commands::emu_wipe,
+            emulator_commands::emu_edit,
+            emulator_commands::emu_snapshots,
+            emulator_commands::emu_snapshot_save,
+            emulator_commands::emu_snapshot_restore,
+            emulator_commands::emu_snapshot_delete,
+            emulator_commands::emu_backups,
+            emulator_commands::emu_backup_restore,
+            emulator_commands::emu_backup_delete,
+            emulator_commands::emu_available_images,
+            emulator_commands::emu_image_install,
+            emulator_commands::emu_image_uninstall
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

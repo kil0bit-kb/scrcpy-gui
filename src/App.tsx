@@ -11,6 +11,7 @@ import Footer from "./components/Footer";
 import ErrorBoundary from "./components/ErrorBoundary";
 import OnboardingModal from "./components/OnboardingModal";
 import ThemedModal from "./components/ThemedModal";
+import EmulatorPanel from "./components/Emulators/EmulatorPanel";
 import { useScrcpy } from "./hooks/useScrcpy";
 import { getVersion } from '@tauri-apps/api/app';
 import { useI18n } from "./i18n";
@@ -28,6 +29,7 @@ function App() {
     refreshDevicesUntilSettled,
     runScrcpy,
     stopScrcpy,
+    recenterMirrorWindow,
     downloadScrcpy,
     checkScrcpy,
     scrcpyStatus,
@@ -248,14 +250,23 @@ function App() {
 
   const VALID_SHORTCUT_MODIFIERS = ['Alt', 'Ctrl', 'Ctrl+Alt'];
 
-  const handleStart = async () => {
-    if (!activeDevice) {
+  const handleStart = async (serial?: string) => {
+    const device = serial ?? activeDevice;
+    if (!device) {
       showAlert(t('alerts.noDeviceSelectedTitle'), t('alerts.noDeviceSelectedMessage'), "warning");
       return;
     }
     const stored = localStorage.getItem('scrcpy_shortcut_modifier') ?? 'Alt';
     const shortcutMod = VALID_SHORTCUT_MODIFIERS.includes(stored) ? stored : 'Alt';
-    await runScrcpy({ ...config, shortcutMod });
+    // The device is passed explicitly: config.device only catches up after the next render.
+    await runScrcpy({ ...config, device, shortcutMod });
+  };
+
+  const handleOpenScreen = async (serial: string) => {
+    setActiveDevice(serial);
+    // run_scrcpy would spawn a second mirror, so an existing one is brought forward instead.
+    if (runningDevices.includes(serial)) await recenterMirrorWindow(serial);
+    else await handleStart(serial);
   };
 
   const handleStop = async () => {
@@ -394,6 +405,12 @@ function App() {
                     historyDevices={historyDevices}
                     clearHistory={clearHistory}
                     mdnsDevices={mdnsDevices}
+                    emulatorPanel={
+                      <EmulatorPanel
+                        onOpenScreen={handleOpenScreen}
+                        onError={(title, message) => showAlert(title, message, 'error')}
+                      />
+                    }
                   />
                 </div>
               </div>
@@ -403,7 +420,7 @@ function App() {
                   <ControlPanel
                     config={config}
                     setConfig={setConfig}
-                    onStart={handleStart}
+                    onStart={() => handleStart()}
                     onStop={handleStop}
                     isRunning={sessionRunning}
                     detectedCameras={detectedCameras}

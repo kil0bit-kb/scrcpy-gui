@@ -10,6 +10,7 @@ This guide provides everything you need to know to get started with ScrcpyGUI, f
 3. [Android Device Setup](#-android-device-setup)
 4. [Connecting Your Device](#-connecting-your-device)
 5. [Feature Guide](#-feature-guide)
+   - [Emulator Manager](#-emulator-manager)
 6. [Troubleshooting](#-troubleshooting)
 
 ---
@@ -129,6 +130,24 @@ Renderer choices are **capability-aware**:
 ### 📂 File Transfers & APKs
 - **Install Apps**: Just drag an `.apk` file from your PC and drop it anywhere into the ScrcpyGUI window.
 - **Transfer Files**: Drag any file into the window to automatically push it to your device's `/sdcard/Download/` folder.
+
+### 🤖 Emulator Manager
+Run and manage Android emulators without opening Android Studio. It needs an installed Android SDK.
+
+The **Emulators** panel sits below Flash / Push Files:
+- **Start**, **Stop** or **Restart** a virtual device. Emulators always run headless: the Android emulator's own window is never opened.
+- **Open Screen** shows and controls the running emulator through scrcpy, like any other device. Use it for manual steps such as a Google sign-in. Closing the mirror window leaves the emulator running.
+- **Manage** opens the dialog below.
+
+In the **Manage** dialog:
+- **Devices**: create, rename, clone, cold boot, wipe or delete a virtual device, and change its hardware. Most of these need it stopped.
+- **Snapshots**: save (while running), restore or delete.
+- **Images**: install or uninstall Android system images.
+- **Backups**: a backup is made before anything removes data. Restore or delete them here. They are never deleted automatically and can take many gigabytes.
+
+Changing the system image or the storage size erases the device's data; the app asks first. A connected phone is never touched.
+
+Scripts and AI agents can do the same from the command line: see [Emulator CLI](docs/emulator-cli.md).
 
 ---
 

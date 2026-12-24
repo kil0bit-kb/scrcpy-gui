@@ -82,7 +82,7 @@ export default function ShortcutsPanel() {
 
     return (
         <>
-            <div className="glass p-3.5 rounded-2xl space-y-2 border border-zinc-800 bg-zinc-900/40 backdrop-blur-md">
+            <div className="card space-y-2">
                 <div className="flex items-center justify-between gap-2 border-b border-zinc-800/50 pb-1.5 mb-1">
                     <div className="flex items-center gap-2 min-w-0">
                         <Keyboard size={12} className="text-zinc-500 shrink-0" />
@@ -121,7 +121,7 @@ export default function ShortcutsPanel() {
                         className="absolute inset-0 bg-black/60 backdrop-blur-md"
                         onClick={() => setIsSettingsOpen(false)}
                     />
-                    <div className="relative w-full max-w-sm rounded-3xl border border-zinc-800 bg-zinc-950/95 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.75)] overflow-hidden">
+                    <div className="modal-surface relative w-full max-w-sm shadow-[0_20px_60px_-15px_rgba(0,0,0,0.75)] overflow-hidden">
                         <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-primary to-transparent opacity-70" />
 
                         {/* Header */}
