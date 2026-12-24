@@ -52,6 +52,13 @@ To learn how to enable **USB Debugging**, set up **Wireless Pairing**, or instal
 
 ---
 
+## 🔌 AI Agents and Fork Maintenance
+
+- [MCP server](docs/mcp-server.md): let an AI agent such as Claude Code or Codex control the running app.
+- [Syncing with upstream](docs/upstream-sync.md): how this fork takes in changes from the original project.
+
+---
+
 ## 🛠️ Development
 
 ### Prerequisites
