@@ -3,12 +3,13 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "windows": [
-    "main",
-    "splashscreen"
+    "main"
   ],
   "permissions": [
     "core:default",
     "core:window:default",
+    "core:window:allow-hide",
+    "core:window:allow-set-skip-taskbar",
     "dialog:default",
     "shell:default"
   ]

@@ -1,6 +1,13 @@
 import { Github, Youtube, Globe, Heart, Coffee } from 'lucide-react';
 import { useI18n } from '../i18n';
 
+const TECH = [
+    ['core', 'scrcpy', 'https://github.com/Genymobile/scrcpy'],
+    ['client', 'Tauri', 'https://tauri.app/'],
+    ['ui', 'React', 'https://react.dev/'],
+    ['assets', 'Lucide', 'https://lucide.dev/'],
+] as const;
+
 export default function Footer({ version }: { version: string }) {
     const { t } = useI18n();
     return (
@@ -27,23 +34,13 @@ export default function Footer({ version }: { version: string }) {
             </div>
 
             {/* Tech Attributions */}
-            <div className="pt-2 flex flex-wrap justify-center gap-x-5 gap-y-1.5 opacity-40 hover:opacity-100 transition-opacity divide-x divide-zinc-800">
-                <div className="flex items-center gap-1.5 pl-5 first:pl-0">
-                    <span className="text-[8px] font-black uppercase text-zinc-500 tracking-tighter">{t('footer.core')}</span>
-                    <a href="https://github.com/Genymobile/scrcpy" target="_blank" rel="noopener noreferrer" className="text-[9px] font-black text-zinc-400 hover:text-primary transition-colors hover:underline underline-offset-2">scrcpy</a>
-                </div>
-                <div className="flex items-center gap-1.5 pl-5">
-                    <span className="text-[8px] font-black uppercase text-zinc-500 tracking-tighter">{t('footer.client')}</span>
-                    <a href="https://tauri.app/" target="_blank" rel="noopener noreferrer" className="text-[9px] font-black text-zinc-400 hover:text-primary transition-colors hover:underline underline-offset-2">Tauri</a>
-                </div>
-                <div className="flex items-center gap-1.5 pl-5">
-                    <span className="text-[8px] font-black uppercase text-zinc-500 tracking-tighter">{t('footer.ui')}</span>
-                    <a href="https://react.dev/" target="_blank" rel="noopener noreferrer" className="text-[9px] font-black text-zinc-400 hover:text-primary transition-colors hover:underline underline-offset-2">React</a>
-                </div>
-                <div className="flex items-center gap-1.5 pl-5">
-                    <span className="text-[8px] font-black uppercase text-zinc-500 tracking-tighter">{t('footer.assets')}</span>
-                    <a href="https://lucide.dev/" target="_blank" rel="noopener noreferrer" className="text-[9px] font-black text-zinc-400 hover:text-primary transition-colors hover:underline underline-offset-2">Lucide</a>
-                </div>
+            <div className="pt-2 flex flex-wrap justify-center gap-x-8 gap-y-1.5 opacity-40 hover:opacity-100 transition-opacity">
+                {TECH.map(([key, name, href]) => (
+                    <div key={key} className="flex items-baseline gap-1.5">
+                        <span className="text-[8px] font-black uppercase text-zinc-500 tracking-tighter">{t(`footer.${key}`)}</span>
+                        <a href={href} target="_blank" rel="noopener noreferrer" className="text-[9px] font-black text-zinc-400 hover:text-primary transition-colors hover:underline underline-offset-2">{name}</a>
+                    </div>
+                ))}
             </div>
 
             <div className="text-[10px] text-zinc-600 flex items-center gap-1 mt-2">

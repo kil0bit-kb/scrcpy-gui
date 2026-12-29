@@ -71,6 +71,13 @@ fn is_dir_writable(dir: &Path) -> bool {
 /// Base directory download_scrcpy installs into: next to the executable for
 /// portable builds, otherwise the per-user data dir.
 fn install_base_dir() -> Result<PathBuf, String> {
+    // get_binary_path prefers the per-user copy, so an update must land there if it exists.
+    let scrcpy = format!("scrcpy{}", std::env::consts::EXE_SUFFIX);
+    if user_bin_dir().is_some_and(|d| d.join(scrcpy).is_file()) {
+        if let Some(dir) = USER_DATA_DIR.get() {
+            return Ok(dir.clone());
+        }
+    }
     if let Some(dir) = exe_dir() {
         if is_dir_writable(&dir) {
             return Ok(dir);
@@ -82,7 +89,7 @@ fn install_base_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn get_binary_path(binary_name: &str, custom_folder: Option<String>) -> String {
+pub(crate) fn get_binary_path(binary_name: &str, custom_folder: Option<String>) -> String {
     let exe_ext = std::env::consts::EXE_EXTENSION;
     let binary_filename = if exe_ext.is_empty() {
         binary_name.to_string()
@@ -181,12 +188,70 @@ fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result
     Ok(())
 }
 
+/// Replaces the contents of `target` with those of `new_dir`. Old files are renamed
+/// aside instead of deleted: Windows refuses to delete or overwrite a running
+/// adb.exe, but lets it be renamed.
+fn replace_dir_contents(new_dir: &Path, target: &Path) -> std::io::Result<()> {
+    use std::fs;
+    fs::create_dir_all(target)?;
 
+    let mut prefix = target.file_name().unwrap_or_default().to_os_string();
+    prefix.push(".old-");
+    let prefix = prefix.to_string_lossy().into_owned();
+    if let Some(parent) = target.parent() {
+        for entry in fs::read_dir(parent)?.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = fs::remove_dir_all(entry.path()); // files still in use stay
+            }
+        }
+    }
+
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let backup = target.with_file_name(format!("{}{}", prefix, millis));
+    fs::create_dir(&backup)?;
+
+    let mut moved = Vec::new();
+    let mut placed = Vec::new();
+    let result = (|| -> std::io::Result<()> {
+        // Collected first: renaming entries out while iterating could skip some.
+        for entry in fs::read_dir(target)?.collect::<std::io::Result<Vec<_>>>()? {
+            fs::rename(entry.path(), backup.join(entry.file_name()))?;
+            moved.push(entry.file_name());
+        }
+        for entry in fs::read_dir(new_dir)?.collect::<std::io::Result<Vec<_>>>()? {
+            let dest = target.join(entry.file_name());
+            placed.push(dest.clone());
+            if fs::rename(entry.path(), &dest).is_err() {
+                if entry.file_type()?.is_dir() {
+                    copy_dir_all(entry.path(), &dest)?;
+                } else {
+                    fs::copy(entry.path(), &dest)?;
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    if result.is_err() {
+        for path in placed {
+            let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+        }
+        for name in moved {
+            let _ = fs::rename(backup.join(&name), target.join(&name));
+        }
+        let _ = fs::remove_dir(&backup); // only if everything was restored
+    } else {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    result
+}
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-fn create_command<S: AsRef<std::ffi::OsStr>>(program: S) -> TokioCommand {
+pub(crate) fn create_command<S: AsRef<std::ffi::OsStr>>(program: S) -> TokioCommand {
     let cmd = TokioCommand::new(program);
     #[cfg(target_os = "windows")]
     {
@@ -274,6 +339,28 @@ fn extract_device_model(line: &str) -> Option<String> {
     Some(model.replace('_', " "))
 }
 
+pub(crate) fn is_emulator_serial(serial: &str) -> bool {
+    serial.strip_prefix("emulator-").is_some_and(|p| p.parse::<u16>().is_ok())
+}
+
+/// `{ serial: AVD name }` for the emulators among `serials`.
+async fn emulator_names(mut serials: Vec<String>) -> serde_json::Map<String, serde_json::Value> {
+    serials.retain(|s| is_emulator_serial(s));
+    if serials.is_empty() {
+        return serde_json::Map::new();
+    }
+    // The process scan blocks.
+    tauri::async_runtime::spawn_blocking(move || {
+        let env = crate::emulator::sdk::Env::discover(None, None);
+        crate::emulator::process::names(&env, &serials)
+            .into_iter()
+            .map(|(serial, name)| (serial, json!(name)))
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 pub async fn get_devices(custom_path: Option<String>) -> serde_json::Value {
     let adb_path = get_binary_path("adb", custom_path);
@@ -302,7 +389,8 @@ pub async fn get_devices(custom_path: Option<String>) -> serde_json::Value {
                      devices.push(serial);
                  }
 
-                 json!({ "error": false, "devices": devices, "deviceModels": device_models })
+                 let names = emulator_names(devices.clone()).await;
+                 json!({ "error": false, "devices": devices, "deviceModels": device_models, "emulatorNames": names })
              } else {
                  json!({ "error": true, "message": "ADB returned error" })
              }
@@ -358,11 +446,11 @@ pub async fn get_mdns_devices(custom_path: Option<String>) -> serde_json::Value 
 }
 
 #[tauri::command]
-pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>, silent: Option<bool>) -> Result<serde_json::Value, String> {
+pub async fn adb_connect(app: tauri::AppHandle, ip: String, custom_path: Option<String>, silent: Option<bool>) -> Result<serde_json::Value, String> {
     let silent = silent.unwrap_or(false);
     let adb_path = get_binary_path("adb", custom_path);
     if !silent {
-        let _ = window.emit("scrcpy-log", format!("[SYSTEM] Attempting wireless connection to {}...", ip));
+        let _ = app.emit("scrcpy-log", format!("[SYSTEM] Attempting wireless connection to {}...", ip));
     }
 
     let child = create_command(&adb_path)
@@ -383,8 +471,8 @@ pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>
 
             if !silent {
                 // Log everything to terminal for visibility
-                if !out_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
-                if !err_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
+                if !out_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
+                if !err_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
             }
 
             let success = output.status.success() && !out_text.contains("cannot connect") && !out_text.contains("failed");
@@ -393,7 +481,7 @@ pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => {
             if !silent {
-                let _ = window.emit("scrcpy-log", format!("[SYSTEM] Connection to {} timed out after 5s.", ip));
+                let _ = app.emit("scrcpy-log", format!("[SYSTEM] Connection to {} timed out after 5s.", ip));
             }
             Ok(json!({ "success": false, "message": "connection timed out" }))
         }
@@ -401,9 +489,9 @@ pub async fn adb_connect(window: Window, ip: String, custom_path: Option<String>
 }
 
 #[tauri::command]
-pub async fn adb_pair(window: Window, ip: String, code: String, custom_path: Option<String>) -> Result<serde_json::Value, String> {
+pub async fn adb_pair(app: tauri::AppHandle, ip: String, code: String, custom_path: Option<String>) -> Result<serde_json::Value, String> {
     let adb_path = get_binary_path("adb", custom_path);
-    let _ = window.emit("scrcpy-log", format!("[SYSTEM] Pairing with {}...", ip));
+    let _ = app.emit("scrcpy-log", format!("[SYSTEM] Pairing with {}...", ip));
 
     let output = create_command(&adb_path)
         .arg("pair")
@@ -416,8 +504,8 @@ pub async fn adb_pair(window: Window, ip: String, code: String, custom_path: Opt
     let out_text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let err_text = String::from_utf8_lossy(&output.stderr).trim().to_string();
 
-    if !out_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
-    if !err_text.is_empty() { let _ = window.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
+    if !out_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB] {}", out_text)); }
+    if !err_text.is_empty() { let _ = app.emit("scrcpy-log", format!("[ADB ERROR] {}", err_text)); }
 
     let success = output.status.success() && (out_text.contains("Successfully paired") || err_text.contains("Successfully paired"));
 
@@ -433,12 +521,18 @@ pub async fn adb_shell(device: String, command: String, custom_path: Option<Stri
         .arg(&device)
         .arg("shell")
         .arg(&command)
+        .kill_on_drop(true)
         .output()
         .await;
 
     match output {
         Ok(o) => {
-             json!({ "success": o.status.success(), "output": String::from_utf8_lossy(&o.stdout).to_string() })
+            let mut reply = json!({ "success": o.status.success(), "output": String::from_utf8_lossy(&o.stdout).to_string() });
+            if !o.status.success() {
+                reply["stderr"] = json!(String::from_utf8_lossy(&o.stderr).to_string());
+                reply["code"] = json!(o.status.code());
+            }
+            reply
         },
         Err(e) => json!({ "success": false, "message": e.to_string() })
     }
@@ -486,6 +580,7 @@ pub async fn run_terminal_command(device: Option<String>, cmd: String, custom_pa
 
     let output = create_command(&exe_path)
         .args(&args)
+        .kill_on_drop(true)
         .output()
         .await;
 
@@ -502,7 +597,7 @@ pub async fn run_terminal_command(device: Option<String>, cmd: String, custom_pa
     }
 }
 
-fn split_args(s: &str) -> Result<Vec<String>, String> {
+pub(crate) fn split_args(s: &str) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -582,9 +677,9 @@ pub async fn install_apk(device: String, file_path: String, custom_path: Option<
 }
 
 #[tauri::command]
-pub async fn kill_adb(window: Window, custom_path: Option<String>) -> Result<serde_json::Value, String> {
+pub async fn kill_adb(app: tauri::AppHandle, custom_path: Option<String>) -> Result<serde_json::Value, String> {
     let adb_path = get_binary_path("adb", custom_path);
-    let _ = window.emit("scrcpy-log", "[SYSTEM] Terminating ADB stack...".to_string());
+    let _ = app.emit("scrcpy-log", "[SYSTEM] Terminating ADB stack...".to_string());
     
     let mut child = create_command(&adb_path)
         .arg("kill-server")
@@ -611,7 +706,7 @@ pub async fn kill_adb(window: Window, custom_path: Option<String>) -> Result<ser
             .await;
     }
 
-    let _ = window.emit("scrcpy-log", "[SYSTEM] ADB Stack Terminated.".to_string());
+    let _ = app.emit("scrcpy-log", "[SYSTEM] ADB Stack Terminated.".to_string());
     Ok(json!({ "success": true, "message": "ADB Stack Terminated" }))
 }
 
@@ -620,7 +715,7 @@ pub async fn list_scrcpy_options(device: String, arg: String, custom_path: Optio
     let exe_path = get_binary_path("scrcpy", custom_path);
     
     let mut command = create_command(&exe_path);
-    command.arg("-s").arg(&device).arg(&arg);
+    command.arg("-s").arg(&device).arg(&arg).kill_on_drop(true);
     
     let output = command.output().await;
 
@@ -795,6 +890,7 @@ pub struct ScrcpyConfig {
     camera_zoom: Option<f32>,
     background_color: Option<String>,
     keep_active: Option<bool>,
+    shortcut_mod: Option<String>,
     /// Force SDL renderer VSync on/off (anti-tearing). scrcpy 4.0 (SDL3)
     /// disables renderer VSync by default; this re-asserts it via the SDL hint.
     vsync: Option<bool>,
@@ -809,6 +905,43 @@ pub struct ScrcpyConfig {
     /// Useful when the device reports incorrect encoder limits that prevent
     /// scrcpy from starting.
     ignore_video_encoder_constraints: Option<bool>,
+    /// The AVD name of an emulator, set by `run_scrcpy`; never sent by the UI.
+    #[serde(skip_deserializing)]
+    window_title: Option<String>,
+}
+
+/// Maps a modifier name to the scrcpy flag value that accepts both left and right variants.
+/// Returns None if any component is unrecognised, so the caller skips the flag entirely.
+fn modifier_to_scrcpy_flag(modifier: &str) -> Option<String> {
+    // Each named key expands to "lkey,rkey" so either physical key works.
+    // For combos (joined with '+'), we emit every L/R combination separated by ','
+    // so any mix of left/right keys triggers the shortcut.
+    let keys: Option<Vec<Vec<&str>>> = modifier.split('+')
+        .map(|m| match m.trim() {
+            "Alt"  => Some(vec!["lalt",  "ralt"]),
+            "Ctrl" => Some(vec!["lctrl", "rctrl"]),
+            _      => None,
+        })
+        .collect();
+
+    keys.map(|groups| {
+        // Cartesian product of the groups to get all valid combinations.
+        let mut combos: Vec<String> = vec![String::new()];
+        for group in &groups {
+            let mut next = Vec::new();
+            for combo in &combos {
+                for key in group {
+                    if combo.is_empty() {
+                        next.push(key.to_string());
+                    } else {
+                        next.push(format!("{}+{}", combo, key));
+                    }
+                }
+            }
+            combos = next;
+        }
+        combos.join(",")
+    })
 }
 
 fn resolve_audio_codec_flag<'a>(config: &'a ScrcpyConfig, audio_codec_override: Option<&'a str>) -> Option<&'a str> {
@@ -1170,6 +1303,10 @@ fn build_scrcpy_args(config: &ScrcpyConfig, video_dir_fallback: Option<String>, 
         args.push(config.device.clone());
     }
 
+    if let Some(title) = &config.window_title {
+        args.push(format!("--window-title={}", title));
+    }
+
     let codec = config.codec.as_deref().unwrap_or("h264");
     args.push(format!("--video-codec={}", codec));
 
@@ -1210,8 +1347,14 @@ fn build_scrcpy_args(config: &ScrcpyConfig, video_dir_fallback: Option<String>, 
         let audio_enabled = config.audio_enabled.unwrap_or(true);
         if !audio_enabled { args.push("--no-audio".to_string()); }
         if audio_enabled {
-            if let Some(codec) = resolve_audio_codec_flag(config, audio_codec_override) {
-                args.push(format!("--audio-codec={}", codec));
+            // "auto" returns None from the resolver; default to aac for broadest compatibility.
+            let codec = resolve_audio_codec_flag(config, audio_codec_override).unwrap_or("aac");
+            args.push(format!("--audio-codec={}", codec));
+            args.push("--audio-bit-rate=128k".to_string());
+            args.push("--audio-buffer=50".to_string());
+            // A quick-booted emulator's default audio source fails and closes the mirror; playback capture does not.
+            if config.window_title.is_some() && config.session_mode != "camera" {
+                args.push("--audio-dup".to_string());
             }
         }
         if let Some(aot) = config.always_on_top { if aot { args.push("--always-on-top".to_string()); } }
@@ -1341,12 +1484,19 @@ fn build_scrcpy_args(config: &ScrcpyConfig, video_dir_fallback: Option<String>, 
             }
         }
 
+        if let Some(ref shortcut_mod) = config.shortcut_mod {
+            let trimmed = shortcut_mod.trim();
+            if let Some(flag) = modifier_to_scrcpy_flag(trimmed) {
+                args.push(format!("--shortcut-mod={}", flag));
+            }
+        }
+
         // v4.1: ignore video encoder size constraints
         if let Some(true) = config.ignore_video_encoder_constraints {
             args.push("--ignore-video-encoder-constraints".to_string());
         }
     }
-    
+
     args
 }
 
@@ -1465,6 +1615,16 @@ pub async fn run_scrcpy(window: Window, state: State<'_, ScrcpyState>, config: S
 
     let video_dir = app_handle.path().video_dir().ok().map(|p| p.to_string_lossy().to_string());
 
+    let mut config = config;
+    config.window_title = emulator_names(vec![config.device.clone()])
+        .await
+        .get(&config.device)
+        .and_then(|name| name.as_str().map(String::from));
+    let target = match &config.window_title {
+        Some(name) if *name != config.device => format!("{} ({})", name, config.device),
+        _ => config.device.clone(),
+    };
+
     let exe_path = get_binary_path("scrcpy", config.scrcpy_path.clone());
 
     // Log the session details for the user
@@ -1479,7 +1639,7 @@ pub async fn run_scrcpy(window: Window, state: State<'_, ScrcpyState>, config: S
     let fps_label = format!("{}fps", config.fps.unwrap_or(60));
 
     let _ = window.emit("scrcpy-log", format!("[SYSTEM] Starting {} session...", mode_label));
-    let _ = window.emit("scrcpy-log", format!("[SYSTEM] Target: {} | Config: {} @ {}, {}", config.device, res_label, bitrate_label, fps_label));
+    let _ = window.emit("scrcpy-log", format!("[SYSTEM] Target: {} | Config: {} @ {}, {}", target, res_label, bitrate_label, fps_label));
 
     if config.record.unwrap_or(false) {
         let path = config.record_path.as_ref().map(|p| if p.is_empty() { "Videos" } else { p }).unwrap_or("Videos");
@@ -1723,9 +1883,12 @@ mod tests {
             camera_zoom: None,
             background_color: None,
             keep_active: None,
+            shortcut_mod: None,
             vsync: None,
             window_x: None,
             window_y: None,
+            ignore_video_encoder_constraints: None,
+            window_title: None,
         }
     }
 
@@ -1736,6 +1899,28 @@ mod tests {
         assert!(args.contains(&"-s".to_string()));
         assert!(args.contains(&"device1".to_string()));
         assert!(args.contains(&"--video-codec=h264".to_string()));
+    }
+
+    #[test]
+    fn test_build_scrcpy_args_emulator_window_title() {
+        let mut config = base_config("mirror");
+        let physical = build_scrcpy_args(&config, None, None);
+        assert!(!physical.iter().any(|a| a.starts_with("--window-title") || a == "--audio-dup"));
+
+        config.device = "emulator-5580".to_string();
+        config.window_title = Some("my_avd".to_string());
+        for codec in [None, Some("flac")] {
+            let args = build_scrcpy_args(&config, None, codec);
+            assert!(args.contains(&"--window-title=my_avd".to_string()), "{args:?}");
+        }
+        for (mode, audio, dup) in [("mirror", true, true), ("desktop", true, true), ("camera", true, false), ("mirror", false, false)] {
+            config.session_mode = mode.to_string();
+            config.audio_enabled = Some(audio);
+            let args = build_scrcpy_args(&config, None, None);
+            assert_eq!(args.contains(&"--audio-dup".to_string()), dup, "{mode} {audio}");
+        }
+        assert!(is_emulator_serial("emulator-5580"));
+        assert!(!is_emulator_serial("emulator-x") && !is_emulator_serial("192.168.0.2:5555"));
     }
 
     #[test]
@@ -1765,12 +1950,12 @@ mod tests {
     }
 
     #[test]
-    fn test_audio_codec_auto_adds_no_flag() {
+    fn test_audio_codec_auto_defaults_to_aac() {
         let mut config = base_config("mirror");
         config.audio_codec = Some("auto".to_string());
 
         let args = build_scrcpy_args(&config, None, None);
-        assert!(!args.iter().any(|a| a.starts_with("--audio-codec")));
+        assert!(args.contains(&"--audio-codec=aac".to_string()));
     }
 
     #[test]
@@ -2052,6 +2237,95 @@ mod tests {
             ]
         );
     }
+
+    /// Fresh temp folder holding `scrcpy-bin` (old install) and `new` (extracted update).
+    fn update_dirs(test: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("scrcpy-gui-{}-{}", test, std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (new_dir, target) = (root.join("new"), root.join("scrcpy-bin"));
+        std::fs::create_dir_all(&new_dir).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("version"), "old").unwrap();
+        std::fs::write(target.join("stale"), "old").unwrap();
+        std::fs::write(new_dir.join("version"), "new").unwrap();
+        (root, new_dir, target)
+    }
+
+    #[test]
+    fn replace_dir_contents_drops_old_files() {
+        let (root, new_dir, target) = update_dirs("replace");
+        replace_dir_contents(&new_dir, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("version")).unwrap(), "new");
+        assert!(!target.join("stale").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn replace_dir_contents_with_running_exe() {
+        let (root, new_dir, target) = update_dirs("running");
+        let system_root = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(Path::new(&system_root).join("System32/cmd.exe"), target.join("adb.exe")).unwrap();
+        std::fs::write(new_dir.join("adb.exe"), "new").unwrap();
+        // Piped stdin keeps cmd waiting for input.
+        let mut child = StdCommand::new(target.join("adb.exe"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let result = replace_dir_contents(&new_dir, &target);
+        let still_running = child.try_wait().unwrap().is_none();
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        result.unwrap();
+        assert!(still_running);
+        assert_eq!(std::fs::read_to_string(target.join("adb.exe")).unwrap(), "new");
+        assert!(!target.join("stale").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn wait_or_kill_forces_a_process_that_ignores_the_polite_stop() {
+        let (program, args): (&str, &[&str]) = if cfg!(target_os = "windows") {
+            ("ping", &["-n", "30", "127.0.0.1"])
+        } else {
+            ("sleep", &["30"])
+        };
+        let mut child = tokio::process::Command::new(program)
+            .args(args)
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        wait_or_kill(&mut child, Duration::from_millis(200)).await.unwrap();
+
+        assert!(child.try_wait().unwrap().is_some());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn replace_dir_contents_rolls_back_on_failure() {
+        let (root, _, target) = update_dirs("rollback");
+        assert!(replace_dir_contents(&root.join("missing"), &target).is_err());
+        assert_eq!(std::fs::read_to_string(target.join("version")).unwrap(), "old");
+        assert!(target.join("stale").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// Gives an already politely-stopped process `grace` to exit, then forces it.
+/// Returns `Ok` only once the process is gone.
+async fn wait_or_kill(child: &mut tokio::process::Child, grace: Duration) -> std::io::Result<()> {
+    if let Ok(Ok(_)) = tokio::time::timeout(grace, child.wait()).await {
+        return Ok(());
+    }
+    tokio::time::timeout(Duration::from_secs(5), child.kill())
+        .await
+        .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
 }
 
 #[tauri::command]
@@ -2087,18 +2361,21 @@ pub async fn stop_scrcpy(state: State<'_, ScrcpyState>, device: String) -> Resul
                     .arg(pid.to_string())
                     .output();
              }
+        }
 
-            // Give it a moment to finalize, but don't block too long
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        } else {
-            let _ = c.kill().await;
+        // The polite stop lets a recording finalize its file; it can also be ignored.
+        if let Err(e) = wait_or_kill(&mut c, Duration::from_secs(3)).await {
+            let message = format!("Could not stop scrcpy for {}: {}", device, e);
+            // Keep tracking it so it can be stopped again.
+            state.processes.lock().unwrap().entry(device).or_insert(c);
+            return Err(message);
         }
     }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn download_scrcpy(window: Window) -> Result<(), String> {
+pub async fn download_scrcpy(app: tauri::AppHandle) -> Result<(), String> {
     use std::io::Write;
     
     let (os_tag, arch_tag, extension) = if cfg!(target_os = "windows") {
@@ -2113,8 +2390,8 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
         return Err("Unsupported OS for auto-download".to_string());
     };
 
-    window.emit("scrcpy-log", format!("[SYSTEM] Detecting platform: {} ({})", os_tag, arch_tag)).unwrap();
-    window.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": format!("Fetching latest {} release...", arch_tag) })).unwrap();
+    app.emit("scrcpy-log", format!("[SYSTEM] Detecting platform: {} ({})", os_tag, arch_tag)).unwrap();
+    app.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": format!("Fetching latest {} release...", arch_tag) })).unwrap();
 
     let client = reqwest::Client::builder().user_agent("ScrcpyGui-Downloader").build().map_err(|e| e.to_string())?;
     
@@ -2142,7 +2419,7 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
                 }
             }
         } else if resp.status() == reqwest::StatusCode::FORBIDDEN {
-            window.emit("scrcpy-log", "[SYSTEM] API rate limited, attempting fallback discovery...").unwrap();
+            app.emit("scrcpy-log", "[SYSTEM] API rate limited, attempting fallback discovery...").unwrap();
             used_fallback = true;
         }
     } else {
@@ -2160,7 +2437,7 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
             if tag.starts_with('v') {
                 filename = format!("scrcpy-{}-{}{}", arch_tag, tag, extension);
                 download_url = format!("https://github.com/Genymobile/scrcpy/releases/download/{}/{}", tag, filename);
-                window.emit("scrcpy-log", format!("[SYSTEM] Discovered latest tag via fallback: {}", tag)).unwrap();
+                app.emit("scrcpy-log", format!("[SYSTEM] Discovered latest tag via fallback: {}", tag)).unwrap();
             }
         }
     }
@@ -2169,20 +2446,22 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
         return Err(format!("Could not find {} binary. (API rate limit might be active)", arch_tag));
     }
 
-    window.emit("scrcpy-log", format!("[SYSTEM] Found asset: {}", filename)).unwrap();
+    app.emit("scrcpy-log", format!("[SYSTEM] Found asset: {}", filename)).unwrap();
 
     let current_dir = install_base_dir()?;
-    window.emit("scrcpy-log", format!("[SYSTEM] Installing to: {}", current_dir.join("scrcpy-bin").display())).unwrap();
+    app.emit("scrcpy-log", format!("[SYSTEM] Installing to: {}", current_dir.join("scrcpy-bin").display())).unwrap();
 
     let temp_archive_path = current_dir.join(format!("scrcpy_temp{}", extension));
     let extract_path = current_dir.join("scrcpy-bin");
     
     {
         let mut file = std::fs::File::create(&temp_archive_path).map_err(|e| format!("Failed to create archive file: {}", e))?;
-        let mut download_resp = client.get(&download_url).send().await.map_err(|e| format!("Failed to connect to download URL: {}", e))?;
+        let mut download_resp = client.get(&download_url).send().await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("Failed to connect to download URL: {}", e))?;
         let total_size = download_resp.content_length().unwrap_or(0);
         
-        window.emit("scrcpy-log", format!("[SYSTEM] Downloading: {} MB", total_size / 1024 / 1024)).unwrap();
+        app.emit("scrcpy-log", format!("[SYSTEM] Downloading: {} MB", total_size / 1024 / 1024)).unwrap();
 
         let mut downloaded: u64 = 0;
         let mut last_percent: Option<u64> = None;
@@ -2194,19 +2473,15 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
                 if last_percent != Some(percent) {
                     last_percent = Some(percent);
                     // The frontend listens for progress as a "scrcpy-status" payload.
-                    let _ = window.emit("scrcpy-status", json!({ "type": "download-progress", "percent": percent }));
+                    let _ = app.emit("scrcpy-status", json!({ "type": "download-progress", "percent": percent }));
                 }
             }
         }
     }
     
-    window.emit("scrcpy-log", "[SYSTEM] Download finished. Starting extraction...").unwrap();
-    window.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": "Extracting binaries..." })).unwrap();
+    app.emit("scrcpy-log", "[SYSTEM] Download finished. Starting extraction...").unwrap();
+    app.emit("scrcpy-status", json!({ "type": "downloading", "success": true, "message": "Extracting binaries..." })).unwrap();
 
-    if extract_path.exists() {
-        let _ = std::fs::remove_dir_all(&extract_path);
-    }
-    
     let temp_extract_dir = current_dir.join("temp_extract");
     if temp_extract_dir.exists() {
         let _ = std::fs::remove_dir_all(&temp_extract_dir);
@@ -2214,42 +2489,43 @@ pub async fn download_scrcpy(window: Window) -> Result<(), String> {
     std::fs::create_dir_all(&temp_extract_dir).map_err(|e| e.to_string())?;
 
     if extension == ".zip" {
-        window.emit("scrcpy-log", "[SYSTEM] Decompressing ZIP archive...").unwrap();
+        app.emit("scrcpy-log", "[SYSTEM] Decompressing ZIP archive...").unwrap();
         let file = std::fs::File::open(&temp_archive_path).map_err(|e| format!("Failed to open zip: {}", e))?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Failed to read zip archive: {}", e))?;
         archive.extract(&temp_extract_dir).map_err(|e| format!("Failed to extract: {}", e))?;
     } else {
-        window.emit("scrcpy-log", "[SYSTEM] Decompressing TAR.GZ archive...").unwrap();
+        app.emit("scrcpy-log", "[SYSTEM] Decompressing TAR.GZ archive...").unwrap();
         let file = std::fs::File::open(&temp_archive_path).map_err(|e| format!("Failed to open tar.gz: {}", e))?;
         let tar = GzDecoder::new(file);
         let mut archive = Archive::new(tar);
         archive.unpack(&temp_extract_dir).map_err(|e| format!("Failed to extract tar: {}", e))?;
     }
     
-    // Verify entries and move to scrcpy-bin
-    let mut entries = std::fs::read_dir(&temp_extract_dir).map_err(|e| e.to_string())?;
-    if let Some(entry) = entries.next() {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        
-        if path.is_dir() {
-            // Usually scrcpy archives contain a single root folder
-            let _ = std::fs::rename(&path, &extract_path).or_else(|_| {
-                copy_dir_all(&path, &extract_path)
-            });
-        } else {
-            // If files are in root, rename the whole temp dir
-            let _ = std::fs::rename(&temp_extract_dir, &extract_path).or_else(|_| {
-                copy_dir_all(&temp_extract_dir, &extract_path)
-            });
+    // Verify the extracted files and move them to scrcpy-bin
+    let installed = (|| -> Result<(), String> {
+        let entries = std::fs::read_dir(&temp_extract_dir)
+            .and_then(|r| r.collect::<std::io::Result<Vec<_>>>())
+            .map_err(|e| e.to_string())?;
+        // scrcpy archives usually contain a single root folder
+        let root = match entries.as_slice() {
+            [only] if only.path().is_dir() => only.path(),
+            _ => temp_extract_dir.clone(),
+        };
+        let scrcpy = format!("scrcpy{}", std::env::consts::EXE_SUFFIX);
+        if !root.join(&scrcpy).is_file() {
+            return Err(format!("Downloaded archive does not contain {}", scrcpy));
         }
-    }
+        replace_dir_contents(&root, &extract_path)
+            .map_err(|e| format!("Failed to install into {}: {}", extract_path.display(), e))
+    })();
     
     // Cleanup
     if temp_extract_dir.exists() { let _ = std::fs::remove_dir_all(&temp_extract_dir); }
     if temp_archive_path.exists() { let _ = std::fs::remove_file(&temp_archive_path); }
 
-    window.emit("scrcpy-status", json!({ "type": "download-complete", "success": true, "message": extract_path.to_string_lossy() })).unwrap();
+    installed?;
+
+    app.emit("scrcpy-status", json!({ "type": "download-complete", "success": true, "message": extract_path.to_string_lossy() })).unwrap();
     Ok(())
 }
 

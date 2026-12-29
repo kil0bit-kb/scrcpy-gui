@@ -30,6 +30,11 @@ describe('Sidebar Component', () => {
         expect(liveIndicator).toHaveClass('text-emerald-500');
     });
 
+    it('gives both of its panels the shared card look', () => {
+        const { container } = render(<Sidebar {...mockProps} />);
+        expect(container.querySelectorAll('aside > .card')).toHaveLength(2);
+    });
+
     it('calls onSelectDevice when a device is clicked', () => {
         render(<Sidebar {...mockProps} />);
         fireEvent.click(screen.getByText('device2'));

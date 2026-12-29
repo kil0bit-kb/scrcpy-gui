@@ -68,6 +68,7 @@ export interface ScrcpyConfig {
     cameraZoom?: number;
     backgroundColor?: string;
     keepActive?: boolean;
+    shortcutMod?: string;
     vsync?: boolean;
     /** Whether to remember each device's mirror window position and restore
      *  it on the next launch. Defaults to true; some users find a window
@@ -90,6 +91,9 @@ export interface ScrcpyConfig {
  *  unrelated device's window mostly off-screen. */
 type WindowPositions = Record<string, { x: number; y: number }>;
 
+export const SHORTCUT_MODIFIERS = ['Alt', 'Ctrl', 'Ctrl+Alt'] as const;
+export type ShortcutModifier = typeof SHORTCUT_MODIFIERS[number];
+
 export function useScrcpy() {
     const { t } = useI18n();
     const [devices, setDevices] = useState<string[]>([]);
@@ -102,6 +106,14 @@ export function useScrcpy() {
     // getprop` round-trip -- see the effect below for the once-per-serial
     // cache that keeps this off the 5s background device poll.
     const [deviceFriendlyNames, setDeviceFriendlyNames] = useState<Record<string, string>>({});
+    // AVD names of emulator serials, replaced on every poll: a rename, or another AVD on the same port, shows at once.
+    const [emulatorNames, setEmulatorNames] = useState<Record<string, string>>({});
+    const emulatorNamesRef = useRef<Record<string, string>>({});
+    // For console lines: an emulator reads as "NAME (serial)", anything else as its serial.
+    const logLabel = (serial: string) => {
+        const name = emulatorNamesRef.current[serial];
+        return name && name !== serial ? `${name} (${serial})` : serial;
+    };
     const [logs, setLogs] = useState<string[]>([]);
     const [activeDevice, setActiveDevice] = useState<string>("");
     const [status, setStatus] = useState<string>("");
@@ -126,6 +138,14 @@ export function useScrcpy() {
             return (localStorage.getItem('scrcpy_color_mode') as 'light' | 'dark' | 'system') || 'system';
         } catch {
             return 'system';
+        }
+    });
+    const [shortcutModifier, setShortcutModifierState] = useState<ShortcutModifier>(() => {
+        try {
+            const stored = localStorage.getItem('scrcpy_shortcut_modifier') as ShortcutModifier;
+            return SHORTCUT_MODIFIERS.includes(stored) ? stored : 'Alt';
+        } catch {
+            return 'Alt';
         }
     });
     const [config, setConfig] = useState<ScrcpyConfig>({
@@ -269,6 +289,12 @@ export function useScrcpy() {
         localStorage.setItem('scrcpy_color_mode', mode);
     };
 
+    const setShortcutModifier = (modifier: ShortcutModifier) => {
+        if (!SHORTCUT_MODIFIERS.includes(modifier)) return;
+        setShortcutModifierState(modifier);
+        localStorage.setItem('scrcpy_shortcut_modifier', modifier);
+    };
+
     // Clear detected cameras when device changes
     useEffect(() => {
         setDetectedCameras([]);
@@ -377,16 +403,22 @@ export function useScrcpy() {
                     setDeviceModels(res.deviceModels as Record<string, string>);
                 }
                 const prevDevices = prevDevicesRef.current;
+                const names: Record<string, string> = res.emulatorNames ?? {};
 
                 // Identify connections/disconnections
                 const added = newDevices.filter(d => !prevDevices.includes(d));
                 const removed = prevDevices.filter(d => !newDevices.includes(d));
 
-                added.forEach(device => {
+                // Labels are built before the ref moves on: a gone emulator keeps the name it had.
+                const gone = removed.map(logLabel);
+                emulatorNamesRef.current = names;
+                setEmulatorNames(names);
+
+                added.map(logLabel).forEach(device => {
                     setLogs(prev => [...prev.slice(-100), t('logs.newDeviceDiscovered', { device })]);
                 });
 
-                removed.forEach(device => {
+                gone.forEach(device => {
                     setLogs(prev => [...prev.slice(-100), t('logs.deviceDisconnected', { device })]);
                 });
 
@@ -510,38 +542,13 @@ export function useScrcpy() {
     // contents haven't changed.
     useEffect(() => {
         devices.forEach(async (serial) => {
-            if (fetchedFriendlyNamesRef.current.has(serial)) return;
+            // Emulators are named by get_devices (their AVD name).
+            if (/^emulator-\d+$/.test(serial) || fetchedFriendlyNamesRef.current.has(serial)) return;
             fetchedFriendlyNamesRef.current.add(serial);
 
-            // Emulators (Android Studio AVDs, "emulator-5554") never have a
-            // meaningful marketname or manufacturer, and ro.product.model is
-            // a generic SDK build string (e.g. "sdk_gphone64_x86_64") --
-            // uglier than the plain serial adb already assigns. Look up the
-            // AVD's own configured name instead; if that's unavailable too,
-            // explicitly keep the serial so it doesn't fall through to that
-            // uglier model string via deviceModels.
-            const isEmulator = /^emulator-\d+$/.test(serial);
-
             try {
-                const command = isEmulator
-                    ? 'getprop ro.boot.qemu.avd_name; getprop ro.kernel.qemu.avd_name'
-                    : 'getprop ro.product.marketname; getprop ro.product.manufacturer; getprop ro.product.model';
+                const command = 'getprop ro.product.marketname; getprop ro.product.manufacturer; getprop ro.product.model';
                 const res: any = await invoke('adb_shell', { device: serial, command, customPath: config.scrcpyPath });
-
-                if (isEmulator) {
-                    const avdName = res?.success
-                        ? (res.output as string).split('\n').map(line => line.trim()).find(line => line.length > 0)
-                        : undefined;
-                    // Keep the serial visible alongside the AVD name: several
-                    // emulator instances of the same AVD image running at
-                    // once would otherwise show up as indistinguishable
-                    // identical labels in the hub.
-                    setDeviceFriendlyNames(prev => ({
-                        ...prev,
-                        [serial]: avdName ? `${avdName.replace(/_/g, ' ')} (${serial})` : serial
-                    }));
-                    return;
-                }
 
                 if (res?.success) {
                     const [marketname, manufacturer, model] = (res.output as string)
@@ -595,7 +602,7 @@ export function useScrcpy() {
 
     const runScrcpy = async (config: ScrcpyConfig) => {
         try {
-            setLogs(prev => [...prev.slice(-100), t('logs.initializingScrcpy', { device: config.device })]);
+            setLogs(prev => [...prev.slice(-100), t('logs.initializingScrcpy', { device: logLabel(config.device) })]);
             // Resolve the saved position for this specific device only, so
             // launching one device never reuses another device's window spot.
             const savedPos = config.rememberWindowPosition !== false ? windowPositions[config.device] : undefined;
@@ -607,6 +614,7 @@ export function useScrcpy() {
             await invoke('run_scrcpy', { config: configWithPos });
         } catch (e: any) {
             setLogs(prev => [...prev.slice(-100), t('logs.failedToStartScrcpy', { error: String(e) })]);
+            return String(e);
         }
     };
 
@@ -615,6 +623,7 @@ export function useScrcpy() {
             await invoke('stop_scrcpy', { device });
         } catch (e) {
             console.error(e);
+            return String(e);
         }
     };
 
@@ -802,7 +811,7 @@ export function useScrcpy() {
 
     const pushFile = async (device: string, filePath: string, customPath?: string) => {
         try {
-            setLogs(prev => [...prev.slice(-100), t('logs.pushingFile', { device, filePath })]);
+            setLogs(prev => [...prev.slice(-100), t('logs.pushingFile', { device: logLabel(device), filePath })]);
             const res: any = await invoke('push_file', { device, filePath, customPath: customPath || config.scrcpyPath });
             setLogs(prev => [...prev.slice(-100), t('logs.adbPrefix', { message: String(res.message) })]);
             return res;
@@ -814,7 +823,7 @@ export function useScrcpy() {
 
     const installApk = async (device: string, filePath: string, customPath?: string) => {
         try {
-            setLogs(prev => [...prev.slice(-100), t('logs.installingApk', { device, filePath })]);
+            setLogs(prev => [...prev.slice(-100), t('logs.installingApk', { device: logLabel(device), filePath })]);
             const res: any = await invoke('install_apk', { device, filePath, customPath: customPath || config.scrcpyPath });
             setLogs(prev => [...prev.slice(-100), t('logs.adbPrefix', { message: String(res.message) })]);
             return res;
@@ -857,7 +866,7 @@ export function useScrcpy() {
     return {
         devices,
         deviceModels,
-        deviceFriendlyNames,
+        deviceFriendlyNames: { ...deviceFriendlyNames, ...emulatorNames },
         logs,
         setLogs,
         clearLogs,
@@ -890,6 +899,9 @@ export function useScrcpy() {
         setTheme,
         colorMode,
         setColorMode,
+        shortcutModifier,
+        setShortcutModifier,
+        isInitialized,
         pushFile,
         installApk,
         historyDevices,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import Sidebar from "./components/Sidebar";
@@ -7,16 +7,20 @@ import LogPanel from "./components/LogPanel";
 import Header from "./components/Header";
 import SessionBehavior from "./components/SessionBehavior";
 import ShortcutsPanel from "./components/ShortcutsPanel";
+import McpPanel from "./components/McpPanel";
+import { useMcpBridge } from "./hooks/useMcpBridge";
 import Footer from "./components/Footer";
 import ErrorBoundary from "./components/ErrorBoundary";
 import OnboardingModal from "./components/OnboardingModal";
 import ThemedModal from "./components/ThemedModal";
-import { useScrcpy } from "./hooks/useScrcpy";
+import EmulatorPanel from "./components/Emulators/EmulatorPanel";
+import { ScrcpyConfig, useScrcpy } from "./hooks/useScrcpy";
 import { getVersion } from '@tauri-apps/api/app';
 import { useI18n } from "./i18n";
 
 function App() {
-  const { t } = useI18n();
+  const { t, locale, setLocale } = useI18n();
+  const scrcpy = useScrcpy();
   const {
     devices,
     deviceModels,
@@ -28,6 +32,7 @@ function App() {
     refreshDevicesUntilSettled,
     runScrcpy,
     stopScrcpy,
+    recenterMirrorWindow,
     downloadScrcpy,
     checkScrcpy,
     scrcpyStatus,
@@ -57,8 +62,10 @@ function App() {
     clearHistory,
     isOnboardingOpen,
     setIsOnboardingOpen,
-    completeOnboarding
-  } = useScrcpy();
+    completeOnboarding,
+    shortcutModifier,
+    setShortcutModifier
+  } = scrcpy;
 
   const [alertState, setAlertState] = useState<{
     isOpen: boolean;
@@ -80,6 +87,7 @@ function App() {
   const [appVersion, setAppVersion] = useState("3.3.0");
   const [lastCheckedPath, setLastCheckedPath] = useState<string | undefined>(undefined);
   const [hasCheckedUpdate, setHasCheckedUpdate] = useState(false);
+  const trayHiddenRef = useRef(false);
 
   const showAlert = (
     title: string,
@@ -105,21 +113,19 @@ function App() {
   };
 
   useEffect(() => {
-    // Initial setup: fetch version and close splashscreen
+    // Initial setup: fetch version for the header
     const initApp = async () => {
       try {
+        const startedAt = performance.now();
         const v = await getVersion();
         setAppVersion(v);
-
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('close_splashscreen');
+        console.info(`[startup] version loaded in ${Math.round(performance.now() - startedAt)}ms`);
       } catch (e) {
         console.error("Initialization failed:", e);
       }
     };
 
-    const timer = setTimeout(initApp, 500);
-    return () => clearTimeout(timer);
+    void initApp();
   }, []);
 
   useEffect(() => {
@@ -189,6 +195,47 @@ function App() {
   }, [activeDevice]);
 
   useEffect(() => {
+    const appWindow = getCurrentWindow();
+    let cancelled = false;
+
+    const syncTrayState = async () => {
+      try {
+        const minimized = await appWindow.isMinimized();
+        if (cancelled) {
+          return;
+        }
+
+        if (minimized && !trayHiddenRef.current) {
+          trayHiddenRef.current = true;
+          await appWindow.hide();
+          await appWindow.setSkipTaskbar(true);
+        } else if (!minimized && trayHiddenRef.current) {
+          trayHiddenRef.current = false;
+          await appWindow.setSkipTaskbar(false);
+        }
+      } catch (error) {
+        console.error("Failed to sync tray state:", error);
+      }
+    };
+
+    void syncTrayState();
+
+    const unlistenResized = appWindow.onResized(() => {
+      void syncTrayState();
+    });
+
+    const pollTimer = window.setInterval(() => {
+      void syncTrayState();
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      void unlistenResized.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  useEffect(() => {
     // Keep the Rust side's notion of "the selected device" in sync, so the
     // Ctrl+Alt+Shift+C global shortcut (a real OS-level hotkey registered in
     // shortcuts.rs, not a webview keydown listener) knows which mirror window
@@ -206,17 +253,28 @@ function App() {
     }
   }, [activeDevice]);
 
-  const handleStart = async () => {
-    if (!activeDevice) {
+  // `overrides` apply to this session only and are never persisted.
+  const handleStart = async (serial?: string, overrides?: Partial<ScrcpyConfig>) => {
+    const device = serial ?? activeDevice;
+    if (!device) {
       showAlert(t('alerts.noDeviceSelectedTitle'), t('alerts.noDeviceSelectedMessage'), "warning");
       return;
     }
-    await runScrcpy(config);
+    // The device is passed explicitly: config.device only catches up after the next render.
+    return runScrcpy({ ...config, shortcutMod: shortcutModifier, ...overrides, device });
   };
 
-  const handleStop = async () => {
-    if (!activeDevice) return;
-    await stopScrcpy(activeDevice);
+  const handleOpenScreen = async (serial: string) => {
+    setActiveDevice(serial);
+    // run_scrcpy would spawn a second mirror, so an existing one is brought forward instead.
+    if (runningDevices.includes(serial)) await recenterMirrorWindow(serial);
+    else await handleStart(serial);
+  };
+
+  const handleStop = async (serial?: string) => {
+    const device = serial ?? activeDevice;
+    if (!device) return;
+    return stopScrcpy(device);
   };
 
   const handleRefresh = () => {
@@ -286,26 +344,26 @@ function App() {
         defaultPath: startPath || undefined
       });
       if (selected && typeof selected === 'string') {
-        setConfig(prev => ({ ...prev, scrcpyPath: selected }));
-        setLogs(prev => [...prev.slice(-100), t('logs.customScrcpyPathSet', { path: selected })]);
-        // Trigger a check with the new path
-        setTimeout(() => checkScrcpy(selected), 100);
+        applyScrcpyPath(selected);
       }
     } catch (e) {
       console.error(e);
     }
   };
 
-  const handleResetPath = async () => {
-    setConfig(prev => ({ ...prev, scrcpyPath: undefined }));
-    setLogs(prev => [...prev.slice(-100), t('logs.customScrcpyPathCleared')]);
-    // Trigger a check with no custom path
-    setTimeout(() => checkScrcpy(undefined), 100);
+  // No path resets to the default one.
+  const applyScrcpyPath = (path?: string) => {
+    setConfig(prev => ({ ...prev, scrcpyPath: path }));
+    setLogs(prev => [...prev.slice(-100), path ? t('logs.customScrcpyPathSet', { path }) : t('logs.customScrcpyPathCleared')]);
+    // Trigger a check with the new path
+    setTimeout(() => checkScrcpy(path), 100);
   };
+
+  useMcpBridge({ ...scrcpy, locale, setLocale, handleStart, handleStop, applyScrcpyPath });
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen font-sans selection:bg-primary selection:text-on-primary overflow-hidden flex flex-col transition-opacity duration-1000 ease-in-out" style={{ backgroundColor: 'var(--bg-base)', color: 'var(--text-base)', opacity: 0, animation: 'fadeIn 0.8s ease-out forwards' }}>
+      <div className="relative min-h-screen font-sans selection:bg-primary selection:text-on-primary overflow-hidden flex flex-col transition-opacity duration-1000 ease-in-out" style={{ backgroundColor: 'var(--bg-base)', color: 'var(--text-base)', opacity: 0, animation: 'fadeIn 0.8s ease-out forwards' }}>
         <style>{`
           @keyframes fadeIn {
             from { opacity: 0; transform: translateY(5px); }
@@ -324,7 +382,7 @@ function App() {
             binaryStatus={scrcpyStatus}
             onDownload={downloadScrcpy}
             onSetPath={handleSetPath}
-            onResetPath={handleResetPath}
+            onResetPath={() => applyScrcpyPath()}
             isDownloading={isDownloading}
             downloadProgress={downloadProgress}
             version={appVersion}
@@ -333,7 +391,7 @@ function App() {
           <div className="flex-1 overflow-y-auto flex flex-col pt-6 custom-scrollbar">
             <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 px-6 pb-6">
               <div className="lg:col-span-3 flex flex-col">
-                <div className="transition-all duration-700">
+                <div className="flex-1 flex flex-col transition-all duration-700">
                   <Sidebar
                     devices={devices}
                     deviceModels={deviceModels}
@@ -350,6 +408,12 @@ function App() {
                     historyDevices={historyDevices}
                     clearHistory={clearHistory}
                     mdnsDevices={mdnsDevices}
+                    emulatorPanel={
+                      <EmulatorPanel
+                        onOpenScreen={handleOpenScreen}
+                        onError={(title, message) => showAlert(title, message, 'error')}
+                      />
+                    }
                   />
                 </div>
               </div>
@@ -359,8 +423,8 @@ function App() {
                   <ControlPanel
                     config={config}
                     setConfig={setConfig}
-                    onStart={handleStart}
-                    onStop={handleStop}
+                    onStart={() => handleStart()}
+                    onStop={() => handleStop()}
                     isRunning={sessionRunning}
                     detectedCameras={detectedCameras}
                     renderDriverSupport={renderDriverSupport}
@@ -371,7 +435,7 @@ function App() {
                     }}
                   />
                 </div>
-                <div className="relative z-10">
+                <div className="relative z-10 flex-1 flex flex-col">
                   <LogPanel
                     logs={logs}
                     onClear={clearLogs}
@@ -383,7 +447,8 @@ function App() {
 
               <div className="lg:col-span-3 flex flex-col gap-6">
                 <SessionBehavior config={config} setConfig={setConfig} />
-                <ShortcutsPanel />
+                <ShortcutsPanel modifier={shortcutModifier} onModifierChange={setShortcutModifier} />
+                <McpPanel />
               </div>
             </div>
 

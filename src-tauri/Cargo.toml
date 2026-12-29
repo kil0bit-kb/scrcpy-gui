@@ -1,9 +1,10 @@
 [package]
 name = "scrcpy-gui-v3"
-version = "4.1.0"
+version = "4.3.1"
 authors = ["KB-kil0bit"]
 description = "A modern GUI for Scrcpy written in React and Rust"
 edition = "2021"
+default-run = "scrcpy-gui-v3"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -18,7 +19,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
@@ -33,6 +34,12 @@ chrono = "0.4.43"
 # (all platforms) and Ctrl+Alt+Shift+W to drag the borderless scrcpy window
 # with the mouse (Windows-only). See src/shortcuts.rs and src/grab.rs.
 tauri-plugin-global-shortcut = "2"
+clap = { version = "4", features = ["derive"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+# The local MCP server (src/mcp): HTTP on 127.0.0.1, a random token, PNG replies.
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+getrandom = "0.3"
+base64 = "0.22"
 
 # Windows-only: read the scrcpy mirror window's client-area position natively
 # (EnumWindows + ClientToScreen) to persist it across sessions. Pinned to the
@@ -44,4 +51,15 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_Console",
 ] }
+
+# Smaller, faster shipped binary; costs a slower release build.
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
+# Keeps target/ small; backtraces still show file and line.
+[profile.dev]
+debug = "line-tables-only"
