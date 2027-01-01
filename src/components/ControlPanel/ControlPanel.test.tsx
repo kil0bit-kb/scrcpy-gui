@@ -2,7 +2,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ControlPanel from '.';
-import { RenderDriverSupport, ScrcpyConfig } from '../../hooks/useScrcpy';
+import { RenderDriverSupport, ScrcpyCapabilities, ScrcpyConfig } from '../../hooks/useScrcpy';
 
 const supportedRenderers: RenderDriverSupport = {
     hostOs: 'windows',
@@ -19,6 +19,25 @@ const unsupportedRenderers: RenderDriverSupport = {
     supportedDrivers: []
 };
 
+const supportedCapabilities: ScrcpyCapabilities = {
+    hostOs: 'linux',
+    supportsHwdec: true,
+    supportedHwdec: [
+        { id: 'disabled', label: 'Software (Disabled)' },
+        { id: 'vaapi', label: 'VA-API' }
+    ],
+    supportsVdName: true,
+    supportsVdDesktopMode: true
+};
+
+const unsupportedCapabilities: ScrcpyCapabilities = {
+    hostOs: 'linux',
+    supportsHwdec: false,
+    supportedHwdec: [],
+    supportsVdName: false,
+    supportsVdDesktopMode: false
+};
+
 function createConfig(overrides: Partial<ScrcpyConfig> = {}): ScrcpyConfig {
     return {
         device: 'device-1',
@@ -29,7 +48,12 @@ function createConfig(overrides: Partial<ScrcpyConfig> = {}): ScrcpyConfig {
     };
 }
 
-function renderControlPanel(config: ScrcpyConfig, support: RenderDriverSupport, setConfig = vi.fn()) {
+function renderControlPanel(
+    config: ScrcpyConfig,
+    support: RenderDriverSupport,
+    setConfig = vi.fn(),
+    capabilities: ScrcpyCapabilities = unsupportedCapabilities
+) {
     const { container } = render(
         <ControlPanel
             config={config}
@@ -40,17 +64,26 @@ function renderControlPanel(config: ScrcpyConfig, support: RenderDriverSupport, 
             onListOptions={vi.fn()}
             detectedCameras={[]}
             renderDriverSupport={support}
+            scrcpyCapabilities={capabilities}
         />
     );
 
     return { setConfig, container };
 }
 
-async function openRendererSelect(user: ReturnType<typeof userEvent.setup>) {
-    const label = screen.getByText('Graphics Renderer');
-    const container = label.parentElement as HTMLElement;
+function getSelectContainer(labelText: string) {
+    return screen.getByText(labelText).parentElement as HTMLElement;
+}
+
+async function openSelectByLabel(user: ReturnType<typeof userEvent.setup>, labelText: string) {
+    const container = getSelectContainer(labelText);
     const button = container.querySelector('button') as HTMLButtonElement;
     await user.click(button);
+    return container;
+}
+
+async function openRendererSelect(user: ReturnType<typeof userEvent.setup>) {
+    return openSelectByLabel(user, 'Graphics Renderer');
 }
 
 describe('ControlPanel renderer selector', () => {
@@ -67,7 +100,7 @@ describe('ControlPanel renderer selector', () => {
         });
 
         it('shows auto renderer value by default', () => {
-            expect(screen.getByText('Auto')).toBeInTheDocument();
+            expect(getSelectContainer('Graphics Renderer')).toHaveTextContent('Auto');
         });
 
         it('shows supported renderer option', async () => {
@@ -93,8 +126,11 @@ describe('ControlPanel renderer selector', () => {
         it('clears renderDriver when selecting auto renderer', async () => {
             const user = userEvent.setup();
             const { setConfig } = renderControlPanel(createConfig({ renderDriver: 'direct3d' }), supportedRenderers);
-            await openRendererSelect(user);
-            await user.click(screen.getByText('Auto'));
+            const container = await openRendererSelect(user);
+            const autoOption = Array.from(container.querySelectorAll('div')).find(
+                (el) => el.textContent === 'Auto'
+            ) as HTMLElement;
+            await user.click(autoOption);
             expect(setConfig).toHaveBeenCalledWith(expect.objectContaining({ renderDriver: undefined }));
         });
     });
@@ -286,5 +322,59 @@ describe('Aspect ratio lock (desktop mode)', () => {
         fireEvent.change(widthSlider, { target: { value: '960' } });
 
         expect(setConfig).toHaveBeenCalledWith(expect.objectContaining({ vdWidth: 960, vdHeight: 1080 }));
+    });
+});
+
+describe('scrcpy v5.x controls', () => {
+    it('shows hardware decoding selector and updates hwdec', async () => {
+        const user = userEvent.setup();
+        const { setConfig } = renderControlPanel(
+            createConfig(),
+            supportedRenderers,
+            vi.fn(),
+            supportedCapabilities
+        );
+
+        expect(getSelectContainer('Hardware Decoding')).toHaveTextContent('Auto');
+        await openSelectByLabel(user, 'Hardware Decoding');
+        await user.click(screen.getByText('VA-API'));
+        expect(setConfig).toHaveBeenCalledWith(expect.objectContaining({ hwdec: 'vaapi' }));
+    });
+
+    it('clears hwdec back to undefined when selecting Auto', async () => {
+        const user = userEvent.setup();
+        const { setConfig } = renderControlPanel(
+            createConfig({ hwdec: 'vaapi' }),
+            supportedRenderers,
+            vi.fn(),
+            supportedCapabilities
+        );
+
+        const container = await openSelectByLabel(user, 'Hardware Decoding');
+        const autoOption = Array.from(container.querySelectorAll('div')).find(
+            (el) => el.textContent === 'Auto'
+        ) as HTMLElement;
+        await user.click(autoOption);
+        expect(setConfig).toHaveBeenCalledWith(expect.objectContaining({ hwdec: undefined }));
+    });
+
+    it('hides unsupported hwdec options when capability is unavailable', async () => {
+        const user = userEvent.setup();
+        renderControlPanel(createConfig(), supportedRenderers, vi.fn(), unsupportedCapabilities);
+        await openSelectByLabel(user, 'Hardware Decoding');
+        expect(screen.queryByText('VA-API')).not.toBeInTheDocument();
+        expect(screen.queryByText('D3D11VA')).not.toBeInTheDocument();
+    });
+
+    it('toggles --vd-desktop-mode and updates --vd-name in desktop mode', async () => {
+        const user = userEvent.setup();
+        const { setConfig } = renderDesktopPanel();
+
+        await user.click(screen.getByRole('button', { name: 'Desktop Mode' }));
+        expect(setConfig).toHaveBeenCalledWith(expect.objectContaining({ vdDesktopMode: true }));
+
+        const nameInput = screen.getByLabelText('Display Name');
+        fireEvent.change(nameInput, { target: { value: 'WorkDesk' } });
+        expect(setConfig).toHaveBeenCalledWith(expect.objectContaining({ vdName: 'WorkDesk' }));
     });
 });
