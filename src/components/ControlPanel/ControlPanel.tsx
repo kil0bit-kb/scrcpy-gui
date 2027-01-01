@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { Play, Square, Monitor, Camera, LayoutGrid, ChevronDown, Lock, Unlock, Settings2, Video, ExternalLink, Keyboard, Mouse } from 'lucide-react';
-import { RenderDriverSupport, ScrcpyConfig } from '../../hooks/useScrcpy';
+import { RenderDriverSupport, ScrcpyCapabilities, ScrcpyConfig } from '../../hooks/useScrcpy';
 import Tooltip from '../Tooltip';
-import { buildRendererOptions, mapRendererSelection } from './rendererOptions';
+import { buildHwdecOptions, buildRendererOptions, mapHwdecSelection, mapRendererSelection } from './rendererOptions';
 import { useI18n } from '../../i18n';
 
 interface ControlPanelProps {
@@ -14,6 +14,7 @@ interface ControlPanelProps {
     onListOptions: (arg: string) => void;
     detectedCameras?: { id: string, name: string }[];
     renderDriverSupport?: RenderDriverSupport;
+    scrcpyCapabilities?: ScrcpyCapabilities;
 }
 
 const BitrateControl = ({ label, value, onChange }: { label: string, value: number, onChange: (val: number) => void }) => {
@@ -118,15 +119,21 @@ export default function ControlPanel({
     isRunning,
     onListOptions,
     detectedCameras = [],
-    renderDriverSupport = { hostOs: 'unknown', supportsRenderDriver: false, supportedDrivers: [] }
+    renderDriverSupport = { hostOs: 'unknown', supportsRenderDriver: false, supportedDrivers: [] },
+    scrcpyCapabilities = { hostOs: 'unknown', supportsHwdec: false, supportedHwdec: [], supportsVdName: false, supportsVdDesktopMode: false }
 }: ControlPanelProps) {
     const { t } = useI18n();
+    const tr = (key: string, fallback: string) => {
+        const value = t(key);
+        return value === key ? fallback : value;
+    };
 
     const handleChange = (field: keyof ScrcpyConfig, value: any) => {
         setConfig({ ...config, [field]: value });
     };
 
     const rendererOptions = buildRendererOptions(renderDriverSupport, t('controlPanel.rendererAuto'));
+    const hwdecOptions = buildHwdecOptions(scrcpyCapabilities, t('controlPanel.rendererAuto'));
 
     const CustomSelect = ({ value, onChange, options, label, className = "" }: { value: any, onChange: (val: any) => void, options: { value: any, label: string }[], label?: string, className?: string }) => {
         const [isOpen, setIsOpen] = useState(false);
@@ -239,6 +246,12 @@ export default function ControlPanel({
                 value={config.renderDriver || 'auto'}
                 onChange={(val) => handleChange('renderDriver', mapRendererSelection(val))}
                 options={rendererOptions}
+            />
+            <CustomSelect
+                label={tr('controlPanel.hwdec', 'Hardware Decoding')}
+                value={config.hwdec || 'auto'}
+                onChange={(val) => handleChange('hwdec', mapHwdecSelection(val))}
+                options={hwdecOptions}
             />
         </div>
         <Tooltip text={t('controlPanel.vsyncTooltip')}>
@@ -513,12 +526,12 @@ export default function ControlPanel({
                     {config.sessionMode === 'desktop' && (
                         <div className="space-y-3 animate-in fade-in duration-300">
                             <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950/40 space-y-4">
-                                <div className="flex items-center justify-between border-b border-zinc-800/50 pb-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/50 pb-2">
                                     <div className="flex items-center gap-2">
                                         <Settings2 size={12} className="text-primary" />
                                         <h3 className="text-[10px] font-black uppercase text-zinc-300 tracking-widest">{t('controlPanel.virtualDisplayEngine')}</h3>
                                     </div>
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex flex-wrap items-center gap-3">
                                         {/* v4: Flex Display toggle */}
                                         <Tooltip text={t('controlPanel.flexDisplayTooltip')}>
                                             <button
@@ -528,6 +541,18 @@ export default function ControlPanel({
                                             >
                                                 <span className={`text-[8px] font-black uppercase tracking-tighter px-1 py-0.5 rounded border transition-colors ${config.flexDisplay ? 'bg-primary/10 border-primary/40 text-primary' : 'border-zinc-700 text-zinc-600'}`}>
                                                     {t('controlPanel.flexDisplay')}
+                                                </span>
+                                            </button>
+                                        </Tooltip>
+                                        {/* v5.2: Opt-in Desktop Mode toggle */}
+                                        <Tooltip text={tr('controlPanel.vdDesktopModeTooltip', 'Enable opt-in desktop windowing mode for virtual displays (--vd-desktop-mode, scrcpy v5.2+). Turn off if apps open unexpectedly in floating windows or --start-app fails.')}>
+                                            <button
+                                                onClick={() => handleChange('vdDesktopMode', !config.vdDesktopMode)}
+                                                className={`flex items-center gap-1.5 transition-colors ${config.vdDesktopMode ? 'text-primary' : 'text-zinc-600 hover:text-zinc-400'}`}
+                                                title={tr('controlPanel.vdDesktopMode', 'Desktop Mode')}
+                                            >
+                                                <span className={`text-[8px] font-black uppercase tracking-tighter px-1 py-0.5 rounded border transition-colors ${config.vdDesktopMode ? 'bg-primary/10 border-primary/40 text-primary' : 'border-zinc-700 text-zinc-600'}`}>
+                                                    {tr('controlPanel.vdDesktopMode', 'Desktop Mode')}
                                                 </span>
                                             </button>
                                         </Tooltip>
@@ -632,6 +657,29 @@ export default function ControlPanel({
                                         />
                                         {config.backgroundColor && (
                                             <button onClick={() => handleChange('backgroundColor', '')} className="text-[8px] font-black text-zinc-600 hover:text-red-400 uppercase transition-colors">
+                                                {t('controlPanel.backgroundColorNone')}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                                {/* v5.1: Virtual Display Name */}
+                                <div className="space-y-1">
+                                    <div className="flex items-center gap-1.5">
+                                        <label htmlFor="vd-name-input" className="text-[9px] font-black text-zinc-500 uppercase tracking-tighter">{tr('controlPanel.vdName', 'Display Name')}</label>
+                                        <Tooltip text={tr('controlPanel.vdNameTooltip', 'Custom name for the virtual display (--vd-name, scrcpy v5.1+). Leave blank to use the default name ("scrcpy").')} placement="top" />
+                                        <span className="text-[8px] font-black uppercase tracking-tighter text-zinc-600 ml-auto">v5.1</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <input
+                                            id="vd-name-input"
+                                            type="text"
+                                            placeholder="scrcpy"
+                                            value={config.vdName || ''}
+                                            onChange={(e) => handleChange('vdName', e.target.value)}
+                                            className="flex-1 bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1 text-[11px] text-zinc-300 focus:border-primary/60 focus:outline-none transition-colors font-mono"
+                                        />
+                                        {config.vdName && (
+                                            <button onClick={() => handleChange('vdName', '')} className="text-[8px] font-black text-zinc-600 hover:text-red-400 uppercase transition-colors">
                                                 {t('controlPanel.backgroundColorNone')}
                                             </button>
                                         )}

@@ -44,6 +44,7 @@ function App() {
     clearLogs,
     detectedCameras,
     renderDriverSupport,
+    scrcpyCapabilities,
     mdnsDevices,
     config,
     setConfig,
@@ -77,7 +78,7 @@ function App() {
     kind: 'info'
   });
 
-  const [appVersion, setAppVersion] = useState("3.3.0");
+  const [appVersion, setAppVersion] = useState("4.1.0");
   const [lastCheckedPath, setLastCheckedPath] = useState<string | undefined>(undefined);
   const [hasCheckedUpdate, setHasCheckedUpdate] = useState(false);
 
@@ -364,6 +365,7 @@ function App() {
                     isRunning={sessionRunning}
                     detectedCameras={detectedCameras}
                     renderDriverSupport={renderDriverSupport}
+                    scrcpyCapabilities={scrcpyCapabilities}
                     onListOptions={(arg) => {
                       if (activeDevice) {
                         listScrcpyOptions(activeDevice, arg);
