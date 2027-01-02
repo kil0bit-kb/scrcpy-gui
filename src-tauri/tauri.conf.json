@@ -17,7 +17,9 @@
         "width": 1200,
         "height": 890,
         "visible": false,
-        "resizable": false,
+        "minWidth": 480,
+        "minHeight": 660,
+        "resizable": true,
         "center": true,
         "transparent": false,
         "decorations": true
